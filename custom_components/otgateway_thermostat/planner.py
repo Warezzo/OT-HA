@@ -275,6 +275,9 @@ class Decision:
     reason: TargetReason
     preheat_start: Optional[datetime] = None
     home_target: Optional[float] = None
+    # schedule event a running pre-heat is aiming at: the caller passes it back
+    # as ``preheat_latch`` so the pre-heat holds until that event
+    preheat_until: Optional[datetime] = None
 
 
 def override_until(now: datetime, schedule: ScheduleState, cfg: PlannerConfig) -> Optional[datetime]:
@@ -298,11 +301,21 @@ def resolve(
     outdoor: Optional[float],
     model: HeatUpModel,
     cfg: PlannerConfig,
+    preheat_latch: Optional[datetime] = None,
 ) -> Decision:
+    """Room target for now.
+
+    ``preheat_latch`` is the ``preheat_until`` of the previous decision.  Once
+    a pre-heat has started it is kept until the schedule event it aims at:
+    the start time is recomputed from the current room temperature, so a
+    house warming faster than the model would otherwise move the start past
+    ``now`` and flip the target between comfort and eco at every step.
+    """
     if hvac == "off":
         return Decision(None, TargetReason.OFF)
 
     preheat_start: Optional[datetime] = None
+    preheat_until: Optional[datetime] = None
     presence_applies = cfg.presence_enabled and (hvac == "auto" or cfg.presence_in_heat_mode)
     house_empty = (
         presence_applies
@@ -337,14 +350,16 @@ def resolve(
                     start = schedule.next_event - lead
                     if schedule.next_event > now:
                         preheat_start = start
-                        if now >= start and cfg.comfort_temp > cfg.eco_temp:
+                        latched = preheat_latch is not None and preheat_latch == schedule.next_event
+                        if (now >= start or latched) and cfg.comfort_temp > cfg.eco_temp:
                             home_target, reason = cfg.comfort_temp, TargetReason.PREHEAT
+                            preheat_until = schedule.next_event
         else:
             home_target, reason = manual_target, TargetReason.MANUAL
     else:
         home_target, reason = manual_target, TargetReason.MANUAL
 
-    decision = Decision(home_target, reason, preheat_start, home_target)
+    decision = Decision(home_target, reason, preheat_start, home_target, preheat_until)
 
     # ---- presence
     if not house_empty:
@@ -356,9 +371,9 @@ def resolve(
         gap = home_target - room if room is not None else 0.0
         need_min = model.hours_needed(gap, outdoor, cfg.default_heat_rate) * 60.0 + cfg.arrival_margin_min
         if presence.eta_min <= need_min:
-            return Decision(home_target, TargetReason.ARRIVING, preheat_start, home_target)
+            return Decision(home_target, TargetReason.ARRIVING, preheat_start, home_target, preheat_until)
 
-    return Decision(cfg.away_temp, TargetReason.AWAY, preheat_start, home_target)
+    return Decision(cfg.away_temp, TargetReason.AWAY, preheat_start, home_target, preheat_until)
 
 
 def haversine_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:

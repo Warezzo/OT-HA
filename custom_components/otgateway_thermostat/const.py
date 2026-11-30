@@ -103,7 +103,8 @@ CONTROL_INTERVAL_S: Final = 30
 STORE_VERSION: Final = 1
 PERSON_STALE_S: Final = 3600
 STORE_SAVE_INTERVAL_S: Final = 600
-ROOM_SENSOR_STALE_S: Final = 3 * 3600
+# a room sensor silent for longer is ignored (most battery sensors report at least hourly)
+ROOM_SENSOR_STALE_S: Final = 90 * 60
 # minimum flow used until the boiler reports its own (OpenTherm ID 49)
 FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120
