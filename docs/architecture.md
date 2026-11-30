@@ -160,7 +160,7 @@ Phase timers start when the boiler actually switches, so minimum times never sho
 run flow = max(floor, requested + 2) + low_load_run_overshoot      latched for the run
 ```
 
-Each on phase is one burner run: it ends when the burner stops by itself (or after a cycle period). The water then keeps heating the house far longer than the duty model expects, so the next run starts when the room asks for it: room ≤ target and predicted error > 0.05 °C, or room more than 0.15 °C below target, after at least `min_off`, never during hot water, and anyway after `max_off`.
+Each on phase is one burner run: it ends when the burner stops by itself (or after a cycle period). The water then keeps heating the house far longer than the duty model expects, so the next run starts when the room asks for it: room ≤ target and predicted error > 0.05 °C, or room more than 0.15 °C below target, after at least `min_off`, never during hot water, and anyway after `max_off` unless the room is more than 0.1 °C above target.
 
 The overshoot block (room ≥ target + 0.4, or predicted) does not leave low load: it is part of the off phase.
 

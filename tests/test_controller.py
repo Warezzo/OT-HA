@@ -696,3 +696,14 @@ def test_reset_learning_keeps_the_boiler_properties():
     p = ctrl.params
     assert (p.low_load_raise, p.low_load_threshold, p.low_load_run_overshoot) == (2.0, 9.0, 5.0)
     assert p.gain == c.initial_gain(ctrl.cfg)
+
+
+def test_burner_limited_max_off_waits_while_the_room_is_warm():
+    """Sun holds the room above target: no run just because max_off has passed."""
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0, room=20.0)
+    stop = t
+    while t < stop + 120 * 60:
+        t += 30
+        out = ctrl.step(inp(t, room=20.2, outdoor=8.0, flame=False))
+        assert not out.heating_enabled

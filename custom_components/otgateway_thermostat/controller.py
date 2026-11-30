@@ -750,8 +750,9 @@ class HeatingController:
         request.  The water then keeps heating the house for a while, far
         longer than the duty model expects, so the next run starts when the
         room asks for it (at or below target and falling, or clearly below),
-        not on a timer.  After ``max_off_time`` a run starts anyway (a slow or
-        coarse room sensor may not show the fall).
+        not on a timer.  After ``max_off_time`` a run starts anyway unless the
+        room is clearly above target (a slow or coarse sensor may not show the
+        fall; sun may hold the room up).
         """
         cfg = self.cfg
         st = self.state
@@ -763,7 +764,9 @@ class HeatingController:
                 self._switch(False, now, force=True)
         elif not st.heating_on:
             off_for = now - st.heating_changed_at
-            asks = (error_pred > 0.05 and error >= 0.0) or error > 0.15 or off_for >= cfg.max_off_time_min * 60
+            # after max_off a run starts anyway, unless the room is clearly above target
+            late = off_for >= cfg.max_off_time_min * 60 and error > -0.1
+            asks = (error_pred > 0.05 and error >= 0.0) or error > 0.15 or late
             if asks and not inp.dhw_active and off_for >= cfg.min_off_time_min * 60:
                 self._start_on_phase(phase_flow, now)
                 st.phase_on = True
