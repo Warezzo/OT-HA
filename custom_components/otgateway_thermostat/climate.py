@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from contextlib import suppress
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -58,10 +59,8 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
             t = self.thermostat
             t.hvac_on = last.state != HVACMode.OFF
             if (temp := last.attributes.get(ATTR_TEMPERATURE)) is not None:
-                try:
+                with suppress(TypeError, ValueError):
                     t.target = float(temp)
-                except (TypeError, ValueError):
-                    pass
             preset = last.attributes.get("preset_mode")
             t.preset = preset if preset in PRESET_KEYS else None
 
@@ -104,6 +103,8 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
             "requested_flow": round(out.requested_flow, 1) if out and out.requested_flow is not None else None,
             "flow_setpoint": out.flow_setpoint if out else None,
             "duty": round(out.duty, 2) if out and out.duty is not None else None,
+            "room_trend": round(out.room_trend, 2) if out and out.room_trend is not None else None,
+            "room_predicted": round(out.room_predicted, 2) if out and out.room_predicted is not None else None,
             "outdoor_temperature": t.outdoor_temp,
             "curve_gain": round(p.gain, 3),
             "curve_offset": round(p.offset, 2),

@@ -52,12 +52,16 @@
           "preset_comfort": "Temperatura comfort",
           "preset_eco": "Temperatura eco",
           "preset_sleep": "Temperatura notte",
-          "preset_away": "Temperatura fuori casa"
+          "preset_away": "Temperatura fuori casa",
+          "max_boost": "Spinta massima in riscaldamento rapido",
+          "prediction_horizon_min": "Orizzonte di previsione (0 = automatico)"
         },
         "data_description": {
           "min_flow_temp": "Lascia 0 per usare il minimo della caldaia (es. 40 °C su Riello con P417 di fabbrica).",
           "modulation_sensor": "Ultima parte del topic <prefix>/sensors/<nome>, es. modulation_level.",
-          "cycle_period_min": "Durata di un ciclo acceso+pausa quando la casa chiede meno della potenza minima della caldaia."
+          "cycle_period_min": "Durata di un ciclo acceso+pausa quando la casa chiede meno della potenza minima della caldaia.",
+          "max_boost": "°C aggiunti alla curva quando l'ambiente è molto sotto il target; si riducono avvicinandosi.",
+          "prediction_horizon_min": "Quanto avanti viene proiettata la temperatura ambiente dal suo andamento. Automatico: 30 min radiatori, 90 min pavimento."
         }
       }
     }
@@ -95,7 +99,8 @@
           "low_load_on": "Basso carico – ciclo acceso",
           "low_load_off": "Basso carico – pausa",
           "satisfied": "Ambiente in temperatura",
-          "no_sensor": "Senza sensore ambiente (solo curva)"
+          "no_sensor": "Senza sensore ambiente (solo curva)",
+          "warm_up": "Riscaldamento rapido"
         }
       },
       "flow_setpoint": {
@@ -130,6 +135,15 @@
       },
       "delta_t": {
         "name": "ΔT mandata-ritorno"
+      },
+      "room_trend": {
+        "name": "Andamento temperatura ambiente"
+      },
+      "room_predicted": {
+        "name": "Temperatura ambiente prevista"
+      },
+      "floor_flow": {
+        "name": "Mandata minima stabile"
       }
     },
     "button": {

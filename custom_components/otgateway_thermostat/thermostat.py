@@ -21,6 +21,7 @@ from homeassistant.const import (
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
 from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
 from homeassistant.helpers.storage import Store
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_BOILER_MAX_KW,
@@ -32,7 +33,9 @@ from .const import (
     CONF_INDOOR_SENSOR,
     CONF_KP,
     CONF_LEARNING,
+    CONF_HORIZON,
     CONF_LOW_LOAD,
+    CONF_MAX_BOOST,
     CONF_MAX_FLOW,
     CONF_MIN_FLOW,
     CONF_MIN_OFF,
@@ -49,6 +52,8 @@ from .const import (
     DEFAULTS,
     DOMAIN,
     EMITTER_EXPONENT,
+    EMITTER_UNDERFLOOR,
+    ROOM_SENSOR_STALE_S,
     STORE_SAVE_INTERVAL_S,
     STORE_VERSION,
 )
@@ -84,7 +89,12 @@ def entry_value(entry: ConfigEntry, key: str) -> Any:
 
 def build_config(entry: ConfigEntry) -> ControllerConfig:
     emitter = entry_value(entry, CONF_EMITTER)
+    underfloor = emitter == EMITTER_UNDERFLOOR
+    horizon = float(entry_value(entry, CONF_HORIZON) or (90.0 if underfloor else 30.0))
     return ControllerConfig(
+        prediction_horizon_min=horizon,
+        trend_window_min=60.0 if underfloor else 30.0,
+        max_boost=float(entry_value(entry, CONF_MAX_BOOST)),
         design_outdoor_temp=float(entry_value(entry, CONF_DESIGN_OUTDOOR)),
         design_flow_temp=float(entry_value(entry, CONF_DESIGN_FLOW)),
         emitter_exponent=EMITTER_EXPONENT.get(emitter, 1.3),
@@ -141,7 +151,11 @@ class SmartThermostat:
                 self.controller.params.clamp()
             except TypeError:
                 _LOGGER.warning("Ignoring stored parameters with an unknown format")
-            self._saved_params = asdict(self.controller.params)
+            integral = stored.get("integral")
+            if isinstance(integral, (int, float)):
+                limit = self.cfg.integral_limit
+                self.controller.state.integral = max(-limit, min(limit, float(integral)))
+            self._saved_params = self._snapshot()
 
         await self.hub.async_start()
         self._unsubs.append(self.hub.add_listener(self._on_hub))
@@ -204,12 +218,18 @@ class SmartThermostat:
 
     # ---------------------------------------------------------------- inputs
     @staticmethod
-    def _state_float(hass: HomeAssistant, entity_id: Optional[str]) -> Optional[float]:
+    def _state_float(
+        hass: HomeAssistant, entity_id: Optional[str], stale_after_s: Optional[float] = None
+    ) -> Optional[float]:
         if not entity_id:
             return None
         state = hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return None
+        if stale_after_s is not None:
+            seen = getattr(state, "last_reported", None) or state.last_updated
+            if (dt_util.utcnow() - seen).total_seconds() > stale_after_s:
+                return None
         if entity_id.startswith("weather."):
             value = state.attributes.get(ATTR_TEMPERATURE)
         else:
@@ -221,7 +241,7 @@ class SmartThermostat:
 
     @callback
     def _read_sensors(self) -> None:
-        self.room_temp = self._state_float(self.hass, self.indoor_entity)
+        self.room_temp = self._state_float(self.hass, self.indoor_entity, ROOM_SENSOR_STALE_S)
         outdoor = self._state_float(self.hass, self.outdoor_entity)
         if outdoor is not None:
             self.outdoor_temp = outdoor
@@ -322,15 +342,21 @@ class SmartThermostat:
         await self._async_save()
         self._notify()
 
+    def _snapshot(self) -> dict[str, Any]:
+        return {
+            "params": asdict(self.controller.params),
+            "integral": round(self.controller.state.integral, 1),
+        }
+
     async def _async_save(self, force: bool = False) -> None:
-        params = asdict(self.controller.params)
-        if params == self._saved_params:
+        data = self._snapshot()
+        if data == self._saved_params:
             return
         if not force and time.monotonic() - self._last_save < STORE_SAVE_INTERVAL_S:
             return
         self._last_save = time.monotonic()
-        self._saved_params = params
-        await self._store.async_save({"params": params})
+        self._saved_params = data
+        await self._store.async_save(data)
 
     # --------------------------------------------------------------- outputs
     @property

@@ -73,7 +73,7 @@ async def test_setup_takes_control_and_sends_setpoint(hass: HomeAssistant, mqtt_
     assert state is not None
     assert state.state == "heat"
     assert state.attributes["current_temperature"] == 19.5
-    assert state.attributes["control_mode"] in ("low_load_on", "low_load_off", "modulating")
+    assert state.attributes["control_mode"] in ("warm_up", "low_load_on", "low_load_off", "modulating", "satisfied")
 
     power = hass.states.get("sensor.otgateway_smart_thermostat_estimated_boiler_power")
     assert power is not None and float(power.state) == 2.5  # min power with flame at 0 %
@@ -128,7 +128,7 @@ async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
     user = {
         "outdoor_sensor": "sensor.outdoor", "emitter": "radiators", "design_outdoor_temp": 0, "design_flow_temp": 58, "min_flow_temp": 0,
         "max_flow_temp": 65, "low_load_enabled": True, "cycle_period_min": 45, "min_on_time_min": 12,
-        "min_off_time_min": 10, "learning_enabled": True, "kp": 4, "integral_time_min": 120,
+        "min_off_time_min": 10, "learning_enabled": True, "kp": 4, "integral_time_min": 120, "max_boost": 20, "prediction_horizon_min": 0,
         "modulation_sensor": "modulation_level", "boiler_min_kw": 2.5, "boiler_max_kw": 20,
         "preset_comfort": 21, "preset_eco": 19, "preset_sleep": 18, "preset_away": 16,
     }

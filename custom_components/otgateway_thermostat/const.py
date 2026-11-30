@@ -32,6 +32,8 @@ CONF_MIN_OFF: Final = "min_off_time_min"
 CONF_LEARNING: Final = "learning_enabled"
 CONF_KP: Final = "kp"
 CONF_TI: Final = "integral_time_min"
+CONF_MAX_BOOST: Final = "max_boost"
+CONF_HORIZON: Final = "prediction_horizon_min"
 CONF_PRESET_COMFORT: Final = "preset_comfort"
 CONF_PRESET_ECO: Final = "preset_eco"
 CONF_PRESET_SLEEP: Final = "preset_sleep"
@@ -53,6 +55,8 @@ DEFAULTS: Final = {
     CONF_LEARNING: True,
     CONF_KP: 4.0,
     CONF_TI: 120.0,
+    CONF_MAX_BOOST: 20.0,
+    CONF_HORIZON: 0.0,  # 0 = automatic (30 min radiators, 90 min underfloor)
     CONF_PRESET_COMFORT: 21.0,
     CONF_PRESET_ECO: 19.0,
     CONF_PRESET_SLEEP: 18.0,
@@ -62,5 +66,6 @@ DEFAULTS: Final = {
 CONTROL_INTERVAL_S: Final = 30
 STORE_VERSION: Final = 1
 STORE_SAVE_INTERVAL_S: Final = 600
+ROOM_SENSOR_STALE_S: Final = 3 * 3600
 FEEDBACK_RESEND_S: Final = 120
 SIGNAL_UPDATE: Final = f"{DOMAIN}_update_{{}}"

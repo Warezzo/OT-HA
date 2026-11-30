@@ -52,12 +52,16 @@
           "preset_comfort": "Comfort temperature",
           "preset_eco": "Eco temperature",
           "preset_sleep": "Sleep temperature",
-          "preset_away": "Away temperature"
+          "preset_away": "Away temperature",
+          "max_boost": "Maximum warm-up boost",
+          "prediction_horizon_min": "Prediction horizon (0 = auto)"
         },
         "data_description": {
           "min_flow_temp": "Leave 0 to use the boiler minimum (e.g. 40 °C on Riello with P417 default).",
           "modulation_sensor": "Last part of the topic <prefix>/sensors/<name>, e.g. modulation_level.",
-          "cycle_period_min": "Length of an on+off cycle when the house needs less than the boiler minimum power."
+          "cycle_period_min": "Length of an on+off cycle when the house needs less than the boiler minimum power.",
+          "max_boost": "°C added to the curve when the room is well below target; reduced as the room approaches it.",
+          "prediction_horizon_min": "How far ahead the room temperature is projected from its trend. Automatic: 30 min radiators, 90 min underfloor."
         }
       }
     }
@@ -95,7 +99,8 @@
           "low_load_on": "Low load – burner cycle on",
           "low_load_off": "Low load – pause",
           "satisfied": "Room satisfied",
-          "no_sensor": "No room sensor (curve only)"
+          "no_sensor": "No room sensor (curve only)",
+          "warm_up": "Warm-up"
         }
       },
       "flow_setpoint": {
@@ -130,6 +135,15 @@
       },
       "delta_t": {
         "name": "Flow-return ΔT"
+      },
+      "room_trend": {
+        "name": "Room temperature trend"
+      },
+      "room_predicted": {
+        "name": "Predicted room temperature"
+      },
+      "floor_flow": {
+        "name": "Minimum stable flow"
       }
     },
     "button": {

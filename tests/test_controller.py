@@ -17,7 +17,7 @@ sys.modules["otg_controller"] = c
 _spec.loader.exec_module(c)  # type: ignore[union-attr]
 
 
-def make(**kw) -> "c.HeatingController":
+def make(**kw) -> c.HeatingController:
     return c.HeatingController(c.ControllerConfig(**kw))
 
 
@@ -92,7 +92,7 @@ def test_overshoot_blocks_heating():
 
 
 def test_learning_keeps_output_continuous():
-    ctrl = make(learning_settle_min=0)
+    ctrl = make(learning_settle_min=0, learning_after_target_change_min=0)
     ctrl.state.integral = 5.0
     t = 0.0
     out_prev = None
@@ -107,7 +107,7 @@ def test_learning_keeps_output_continuous():
 
 
 def test_setpoint_rate_limited():
-    ctrl = make(setpoint_min_interval_s=60, low_load_enabled=False)
+    ctrl = make(setpoint_min_interval_s=60, setpoint_fast_delta=100, low_load_enabled=False)
     first = ctrl.step(inp(0, room=20.0, outdoor=0.0)).flow_setpoint
     second = ctrl.step(inp(10, room=19.0, outdoor=0.0)).flow_setpoint
     assert second == first
@@ -138,3 +138,62 @@ def test_no_room_sensor_uses_curve():
     assert out.mode == c.ControlMode.NO_SENSOR
     assert out.heating_enabled
     assert out.flow_setpoint == pytest.approx(55, abs=1)
+
+
+def test_large_setpoint_change_is_immediate():
+    ctrl = make(setpoint_min_interval_s=600, low_load_enabled=False)
+    first = ctrl.step(inp(0, room=20.0, outdoor=0.0)).flow_setpoint
+    second = ctrl.step(inp(10, room=18.5, target=20.0, outdoor=0.0)).flow_setpoint
+    assert second >= first + 3
+
+
+def test_trend_reduces_flow_when_room_climbs():
+    """Same room temperature, rising fast vs flat: rising must ask less flow."""
+    flat = make(low_load_enabled=False)
+    rising = make(low_load_enabled=False)
+    t = 0.0
+    for i in range(60):  # 30 minutes
+        flat_out = flat.step(inp(t, room=19.0, outdoor=5.0))
+        rising_out = rising.step(inp(t, room=18.0 + i / 60.0, outdoor=5.0))  # +2 °C/h
+        t += 30
+    assert rising_out.room_trend == pytest.approx(2.0, abs=0.2)
+    assert rising_out.requested_flow < flat_out.requested_flow - 2
+
+
+def test_predictive_block_before_overshoot():
+    ctrl = make(min_on_time_min=0, min_off_time_min=0, low_load_enabled=False)
+    t = 0.0
+    out = None
+    for i in range(80):  # room climbing 1.5 °C/h through the target
+        room = 19.6 + i * 1.5 / 120.0
+        out = ctrl.step(inp(t, room=round(room, 2), outdoor=5.0))
+        if not out.heating_enabled and room >= 20.0:
+            break
+        t += 30
+    assert out is not None and not out.heating_enabled
+    assert room < 20.4  # stopped before the actual overshoot threshold
+
+
+def test_integral_frozen_far_from_target():
+    ctrl = make()
+    t = 0.0
+    for _ in range(120):
+        ctrl.step(inp(t, room=17.0, outdoor=5.0))
+        t += 30
+    assert ctrl.state.integral == 0.0
+
+
+def test_low_load_phase_starts_when_boiler_switches():
+    """An on phase must last its planned length after the delayed switch-on."""
+    ctrl = make(min_on_time_min=12, min_off_time_min=10, cycle_period_min=45)
+    t = 0.0
+    switches = []
+    last = None
+    for _ in range(int(6 * 3600 / 30)):
+        out = ctrl.step(inp(t, room=20.0, outdoor=14.0))
+        if out.heating_enabled != last:
+            switches.append((t, out.heating_enabled))
+            last = out.heating_enabled
+        t += 30
+    on_lengths = [b[0] - a[0] for a, b in zip(switches, switches[1:], strict=False) if a[1]]
+    assert on_lengths and min(on_lengths) >= 12 * 60 - 1
