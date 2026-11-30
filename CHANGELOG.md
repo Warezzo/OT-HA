@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.2
+
+### Added
+- Integration icon (`brand/icon.png`, `brand/icon@2x.png`), shown by Home Assistant 2026.3+ and in the Marketplace / HACS listing. The SVG source is in `docs/icon.svg`.
+
 ## 0.4.1
 
 ### Fixed

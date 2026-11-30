@@ -1,3 +1,5 @@
+<img src="custom_components/otgateway_thermostat/brand/icon.png" alt="" width="96" align="right">
+
 # OTGateway Smart Thermostat
 
 *[Leggi in italiano](README.it.md)*
