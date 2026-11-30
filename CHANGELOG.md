@@ -11,6 +11,15 @@
 - Gateway feedback in the integration tests is now sent the way a broker does (not retained): before, Home Assistant dropped it and `test_no_duplicate_writes` passed without the gateway confirmation ever reaching the hub.
 - New tests for the fallback when Home Assistant stops or the integration is unloaded, commands re-sent when the gateway comes back online, rate-limited correction of settings changed on the gateway, presets, a silent room sensor, burner start counting, gateway power limits, restoring learned data, and controller branches that had no test.
 
+## 0.5.2 – Backups and restarts
+
+### Fixed
+- **Backups could miss up to 10 minutes of learning.** The learned data is saved at most every 10 minutes; it is now also written right before every Home Assistant backup (pre-backup hook).
+- **The away delay started over after a restart or reload.** The time the house became empty is now stored with the learned data, so after a restart (for example to install an update) the away preset applies when the delay set in the options is over, not that delay after the restart. It is ignored if someone is home at the first reading.
+
+### Notes
+- Updating the integration still needs a Home Assistant restart: Home Assistant loads integration code only at start, and there is no supported way to reload it. Option changes apply without restart.
+
 ## 0.5.1 – Pre-heat and adaptive floor fixes
 
 ### Fixed
