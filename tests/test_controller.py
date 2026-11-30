@@ -298,3 +298,31 @@ def test_low_load_to_modulation_is_continuous():
     """At the boundary requested == floor the duty is 1: same heat as modulating at the floor."""
     assert c.low_load_duty(40.0, 20.0, 40.0, 1.3) == pytest.approx(1.0)
     assert c.low_load_duty(39.0, 20.0, 40.0, 1.3) == pytest.approx((19 / 20) ** 1.3)
+
+
+def _run_to_low_load_on(ctrl, t):
+    out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    while out.mode != c.ControlMode.LOW_LOAD_ON:
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    return out, t
+
+
+def test_hot_water_does_not_raise_the_floor():
+    """After hot water the burner waits for the primary to cool: not cycling."""
+    ctrl = make()
+    out, t = _run_to_low_load_on(ctrl, 0.0)
+    for _ in range(6):  # burner running in the on phase
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    for _ in range(10):  # 5 minutes of hot water
+        t += 30
+        ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True, dhw_active=True))
+    for _ in range(6):  # burner off while the primary circuit cools
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    while out.mode == c.ControlMode.LOW_LOAD_ON:
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    assert ctrl.params.low_load_raise == 0.0
+

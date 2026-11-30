@@ -45,6 +45,8 @@ lead         = min(hours_needed + margin, max_lead)
 preheat when now ≥ next_event − lead
 ```
 
+Once started, pre-heat holds until `next_event`. Recomputing the start from the current room temperature would otherwise move it past now as soon as the house warms faster than the model, and flip the target between comfort and eco.
+
 `next_event` is the `next_event` attribute of the Schedule helper.
 
 The **heat-up rate** is learned from real episodes. Once a band has a value, episodes below half or above twice that value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up).
@@ -148,7 +150,8 @@ The floor is the boiler minimum flow plus the learned `low_load_raise`. The boil
 
 Adaptive floor:
 - if the flame goes out by itself while heating is requested at the floor, the floor rises by 1 °C (immediately when modulating, at the end of the phase in low load);
-- after 6 clean low-load phases it is lowered by 1 °C.
+- after 6 clean low-load phases it is lowered by 1 °C;
+- flame stops in the 10 minutes after hot water are ignored (the burner waits for the hot primary circuit to cool down).
 
 ### Writes to the gateway
 

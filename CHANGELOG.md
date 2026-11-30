@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.5.1 – Pre-heat and adaptive floor fixes
+
+### Fixed
+- **Pre-heat flipped between comfort and eco.** The start time was recomputed from the current room temperature at every step, so a house warming faster than the learned rate moved it past *now* and the target alternated comfort/eco every 30–60 s. Each flip also opened the fast setpoint window (about 60 gateway flash writes per hour in simulation instead of 2–4) and interrupted the heat-up measurement, so the rate could never be learned upwards. Once started, pre-heat now holds until the schedule event it aims at.
+- **Hot water raised the floor.** After a hot water draw the burner waits for the primary circuit to cool down; this was taken for the boiler cycling at the floor and `low_load_raise` went up by 1 °C. Flame stops are now ignored for 10 minutes after hot water.
+
+### Changed
+- A room sensor is considered lost after 90 minutes without reports (was 3 hours).
+
 ## 0.5.0 – Controller consistency fixes from external review
 
 ### Fixed

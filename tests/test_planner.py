@@ -249,3 +249,36 @@ def test_heat_up_outliers_rejected():
     assert m.rate(8.0, 1.0) == pytest.approx(1.0)
     assert m.rejected == 2
     assert m.record(1.6, 8.0)  # plausible change is still learned
+
+
+def test_preheat_holds_until_the_event_when_the_house_heats_faster():
+    """Without the latch the start moves past now and the target flips every step."""
+    c = cfg(preheat_enabled=True, preheat_max_lead_min=240, preheat_margin_min=10, comfort_temp=21.0, eco_temp=18.0)
+    event = NOW + timedelta(hours=4)
+    sched = p.ScheduleState(on=False, next_event=event)
+    room, now, decision, flips, reasons = 18.0, NOW, None, 0, []
+    while now < event:
+        prev = decision
+        decision = p.resolve(
+            now=now, hvac="auto", manual_target=20.0, override=None, schedule=sched, presence=HOME,
+            room=room, outdoor=5.0, model=p.HeatUpModel(), cfg=c,
+            preheat_latch=prev.preheat_until if prev else None,
+        )
+        if prev is not None and decision.reason != prev.reason:
+            flips += 1
+        reasons.append(decision.reason)
+        # the real house heats at 2 °C/h, the default model says 1 °C/h
+        room += (2.0 if decision.target > room else -0.3) / 120
+        now += timedelta(seconds=30)
+    assert p.TargetReason.PREHEAT in reasons
+    assert flips == 1  # eco -> preheat, then held
+
+
+def test_preheat_latch_ignored_for_another_event():
+    c = cfg(preheat_enabled=True, preheat_max_lead_min=240, preheat_margin_min=0)
+    d = p.resolve(
+        now=NOW, hvac="auto", manual_target=20.0, override=None,
+        schedule=p.ScheduleState(on=False, next_event=NOW + timedelta(hours=4)), presence=HOME,
+        room=19.5, outdoor=8.0, model=p.HeatUpModel(), cfg=c, preheat_latch=NOW - timedelta(hours=10),
+    )
+    assert d.reason == p.TargetReason.SCHEDULE_ECO and d.preheat_until is None

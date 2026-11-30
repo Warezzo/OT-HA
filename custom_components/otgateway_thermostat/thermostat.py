@@ -557,6 +557,7 @@ class SmartThermostat:
             outdoor=self.outdoor_temp,
             model=self.heat_model,
             cfg=self.plan_cfg,
+            preheat_latch=self.decision.preheat_until if self.decision else None,
         )
 
     async def _async_step(self) -> None:

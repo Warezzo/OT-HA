@@ -127,6 +127,8 @@ class ControllerConfig:
     low_load_adaptive: bool = True
     low_load_max_raise: float = 20.0
     low_load_clean_phases_to_lower: int = 6
+    # after hot water the primary circuit is hot and the burner waits: not cycling
+    dhw_flame_ignore_min: float = 10.0
 
     # Self-tuning
     learning_enabled: bool = True
@@ -296,6 +298,7 @@ class _State:
     phase_flame_lost: bool = False
     phase_flame_seen: bool = False
     clean_phases: int = 0
+    dhw_seen_at: float = -1e9
 
     # setpoint writes
     sent_setpoint: Optional[float] = None
@@ -618,7 +621,15 @@ class HeatingController:
     def _watch_flame(self, inp: ControlInput, floor: float, now: float) -> None:
         """Detect the boiler stopping on its own while we ask for heat at the floor."""
         st = self.state
-        if not self.cfg.low_load_adaptive or inp.flame is None or inp.dhw_active:
+        cfg = self.cfg
+        if inp.dhw_active:
+            st.dhw_seen_at = now
+            return
+        if not cfg.low_load_adaptive or inp.flame is None:
+            return
+        if now - st.dhw_seen_at < cfg.dhw_flame_ignore_min * 60:
+            # the burner waits for the primary circuit to cool down after hot
+            # water: that is not the boiler cycling at the floor
             return
         at_floor = st.sent_setpoint is not None and st.sent_setpoint <= floor + 0.5
         if not (st.heating_on and at_floor):
