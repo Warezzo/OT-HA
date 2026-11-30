@@ -101,7 +101,7 @@ Le descrizioni complete con tutti i valori predefiniti sono nel [README in ingle
 
 ## Cosa impara, in quanto tempo, dove lo salva
 
-- **Curva climatica.** Impara solo quando la stanza è stabile vicino al target: entro 0,3 °C, da almeno 1 ora e almeno 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. In simulazione un punto di progetto sbagliato di 10–17 °C è stato corretto entro circa 2 °C in 2 giorni.
+- **Curva climatica.** Impara solo quando la stanza è stabile vicino al target: entro 0,3 °C, da almeno 1 ora e almeno 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. Nella simulazione a circuito chiuso (sette profili di casa e caldaia, vedi `tests/simulation.py`) un punto di progetto sbagliato di 10 °C viene corretto entro 3 °C in 12 giorni con radiatori e caldaia che modula, e con il pavimento radiante. Con valvole termostatiche sui radiatori, una casa molto leggera (in legno) o una curva troppo alta su una caldaia con potenza minima elevata, la stanza è raramente stabile e la curva impara poco: in questi casi conviene impostare con cura il punto di progetto.
 - **Velocità di riscaldamento** (usata da preriscaldamento e arrivo). Si aggiorna a ogni riscaldamento di almeno 1 °C, per fascia di temperatura esterna. Si stabilizza dopo **3–5 riscaldamenti**.
 - **Mandata minima stabile.** Si regola in pochi cicli.
 
@@ -154,9 +154,9 @@ L'integrazione disattiva curva, PID e turbo di OTGateway e da quel momento gesti
 ## Sviluppo
 
 ```bash
-pip install pytest-homeassistant-custom-component
-pytest
-python tests/simulation.py
+pip install -r requirements_test.txt   # Python 3.14
+pytest                                 # test unitari, di integrazione e a circuito chiuso
+python tests/simulation.py             # tutti i profili di casa e caldaia
 ```
 
 Vedi [CONTRIBUTING.md](CONTRIBUTING.md).

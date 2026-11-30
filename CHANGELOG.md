@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Tests
+- **New simulation model, not tied to one installation.** `tests/simulation.py` now has a two-node house (air and walls), internal and solar gains, radiators with optional thermostatic valves or underfloor heating, a boiler with PI modulation, minimum power, hysteresis, anti-cycle, post-circulation and hot water draws for combi boilers, and a room sensor that reports in steps. Seven profiles cover light and heavy houses, low and high minimum power, small and large water volumes. The closed-loop tests run on all of them; known controller limits found this way are strict `xfail`s.
+- Known controller limits found with the new profiles, kept as strict `xfail` until fixed: the curve does not learn when the room is never stable (thermostatic valves, a light house, or a curve set too high on a boiler with a high minimum); a boiler whose minimum power is far above the load cycles 3–5 times per hour while the requested flow is above the floor; after a hot water draw near the floor the burner waits longer than the 10 minutes ignored and the floor is raised.
+
 ## 0.5.3 – Warm-up learning, boiler minimum, outdoor sensor
 
 ### Fixed
