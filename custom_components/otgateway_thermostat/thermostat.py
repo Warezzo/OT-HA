@@ -471,11 +471,43 @@ class SmartThermostat:
                 self.override = None  # back to the schedule
         await self.async_step()
 
-    async def async_reset_learning(self) -> None:
-        self.controller.reset_learning()
-        self.heat_model = HeatUpModel()
+    async def async_reset_learning(self, curve: bool = True, heat_up: bool = True) -> None:
+        if curve:
+            self.controller.reset_learning()
+        if heat_up:
+            self.heat_model = HeatUpModel()
         await self._async_save(force=True)
         await self.async_step()
+
+    # ------------------------------------------------------- learning report
+    def learning_report(self) -> dict[str, Any]:
+        """Everything about what has been learned, for sensors and the options page."""
+        p = self.controller.params
+        state = self.controller.state.learning
+        rates = self.heat_model.rates
+        return {
+            "state": state.value,
+            "confidence": self.controller.confidence(),
+            "learned_hours": round(p.learned_seconds / 3600.0, 1),
+            "outdoor_min": p.outdoor_min,
+            "outdoor_max": p.outdoor_max,
+            "last_learned": (
+                dt_util.utc_from_timestamp(p.last_learned).isoformat() if p.last_learned else None
+            ),
+            "curve_gain": round(p.gain, 3),
+            "curve_offset": round(p.offset, 2),
+            "integral": round(self.controller.state.integral, 2),
+            "curve_at_20": self.controller.curve_points(),
+            "low_load_raise": p.low_load_raise,
+            "heat_up_rate_below_5": None if rates[0] is None else round(rates[0], 2),
+            "heat_up_rate_5_12": None if rates[1] is None else round(rates[1], 2),
+            "heat_up_rate_above_12": None if rates[2] is None else round(rates[2], 2),
+            "heat_up_episodes": self.heat_model.episodes,
+        }
+
+    async def async_remove_data(self) -> None:
+        """Delete the learned data (integration removed)."""
+        await self._store.async_remove()
 
     # ------------------------------------------------------------------ loop
     def _flow_limits(self) -> tuple[float, float]:

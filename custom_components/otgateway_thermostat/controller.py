@@ -37,6 +37,7 @@ Control chain
 
 from __future__ import annotations
 
+import time
 from collections import deque
 from dataclasses import dataclass, field
 from enum import StrEnum
@@ -53,6 +54,25 @@ class ControlMode(StrEnum):
     LOW_LOAD_OFF = "low_load_off"
     SATISFIED = "satisfied"
     NO_SENSOR = "no_sensor"
+
+
+class LearningState(StrEnum):
+    """Why the curve is (or is not) learning right now."""
+
+    LEARNING = "learning"
+    DISABLED = "disabled"
+    HEATING_OFF = "heating_off"
+    NO_ROOM_SENSOR = "no_room_sensor"
+    NO_OUTDOOR = "no_outdoor"
+    HOT_WATER = "hot_water"
+    ROOM_NOT_STABLE = "room_not_stable"
+    SETTLING = "settling"
+    AFTER_TARGET_CHANGE = "after_target_change"
+
+
+# thresholds used to summarise how much the curve has learned
+CONFIDENCE_HOURS = 24.0  # learned hours for full weight
+CONFIDENCE_OUTDOOR_SPAN = 8.0  # °C of outdoor range for full weight
 
 
 @dataclass
@@ -124,6 +144,11 @@ class LearnedParams:
     samples: int = 0
     # extra °C above the minimum flow used during low-load on phases
     low_load_raise: float = 0.0
+    # learning statistics
+    learned_seconds: float = 0.0
+    outdoor_min: Optional[float] = None
+    outdoor_max: Optional[float] = None
+    last_learned: Optional[float] = None  # unix time of the last learning step
 
     GAIN_MIN = 0.5
     GAIN_MAX = 10.0
@@ -248,6 +273,7 @@ class _State:
     stable_since: Optional[float] = None
     trend: float = 0.0
     filtered: Optional[float] = None
+    learning: LearningState = LearningState.HEATING_OFF
 
     heating_on: bool = False
     heating_changed_at: float = -1e9
@@ -283,7 +309,8 @@ class HeatingController:
 
     # ------------------------------------------------------------------ helpers
     def reset_learning(self) -> None:
-        self.params = LearnedParams(gain=initial_gain(self.cfg))
+        raise_ = self.params.low_load_raise  # boiler property, not house: keep it
+        self.params = LearnedParams(gain=initial_gain(self.cfg), low_load_raise=raise_)
         self.state.integral = 0.0
 
     def _limits(self, inp: ControlInput) -> tuple[float, float]:
@@ -355,6 +382,7 @@ class HeatingController:
 
         # ---- heating off
         if not inp.enabled:
+            st.learning = LearningState.HEATING_OFF
             st.integral = 0.0
             st.filtered = None
             st.target_changed_at = now
@@ -371,6 +399,7 @@ class HeatingController:
 
         # ---- no room sensor: run on the curve only
         if room is None:
+            st.learning = LearningState.NO_ROOM_SENSOR
             self._trend.reset()
             st.trend = 0.0
             st.stable_since = None
@@ -588,18 +617,30 @@ class HeatingController:
         """Move the integral into the curve parameters while the room is stable."""
         cfg = self.cfg
         st = self.state
-        if not cfg.learning_enabled or dt <= 0 or inp.outdoor_temp is None or inp.dhw_active:
+        if not cfg.learning_enabled:
+            st.learning = LearningState.DISABLED
+            return
+        if inp.outdoor_temp is None:
+            st.learning = LearningState.NO_OUTDOOR
+            return
+        if inp.dhw_active:
+            st.learning = LearningState.HOT_WATER
+            return
+        if dt <= 0:
             return
         if st.blocked or abs(error) > cfg.learning_max_error or abs(st.trend) > cfg.learning_max_trend:
             st.stable_since = None
+            st.learning = LearningState.ROOM_NOT_STABLE
+            return
+        if now - st.target_changed_at < cfg.learning_after_target_change_min * 60:
+            st.learning = LearningState.AFTER_TARGET_CHANGE
             return
         if st.stable_since is None:
             st.stable_since = now
-            return
         if now - st.stable_since < cfg.learning_settle_min * 60:
+            st.learning = LearningState.SETTLING
             return
-        if now - st.target_changed_at < cfg.learning_after_target_change_min * 60:
-            return
+        st.learning = LearningState.LEARNING
 
         x = curve_x(inp.target, outdoor, cfg.emitter_exponent)
         norm = 1.0 + x * x
@@ -611,4 +652,31 @@ class HeatingController:
         self.params.clamp()
         moved = (self.params.gain - old_gain) * x + (self.params.offset - old_offset)
         st.integral -= moved  # keep the output continuous
-        self.params.samples += 1
+        p = self.params
+        p.samples += 1
+        p.learned_seconds += dt
+        p.outdoor_min = outdoor if p.outdoor_min is None else min(p.outdoor_min, outdoor)
+        p.outdoor_max = outdoor if p.outdoor_max is None else max(p.outdoor_max, outdoor)
+        p.last_learned = time.time()
+
+    # ------------------------------------------------------------ reporting
+    def confidence(self) -> float:
+        """0-100 % summary of how much the curve has learned.
+
+        50 % from learned (stable) hours, 30 % from the outdoor range seen
+        while learning (needed to tell slope from offset), 20 % from how
+        small the residual integral correction is.
+        """
+        p = self.params
+        hours = min(p.learned_seconds / 3600.0 / CONFIDENCE_HOURS, 1.0)
+        span = 0.0
+        if p.outdoor_min is not None and p.outdoor_max is not None:
+            span = min((p.outdoor_max - p.outdoor_min) / CONFIDENCE_OUTDOOR_SPAN, 1.0)
+        residual = 1.0 - min(abs(self.state.integral) / 2.0, 1.0) if p.learned_seconds > 0 else 0.0
+        return round(100.0 * (0.5 * hours + 0.3 * span + 0.2 * residual))
+
+    def curve_points(self, target: float = 20.0, outdoors: tuple[float, ...] = (-5, 0, 5, 10, 15)) -> dict[str, float]:
+        """Flow temperature of the learned curve at a few outdoor temperatures."""
+        return {
+            f"{o:g}": round(curve_flow(target, o, self.params, self.cfg.emitter_exponent), 1) for o in outdoors
+        }

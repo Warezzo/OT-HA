@@ -109,6 +109,20 @@ offset += μ · I / (1 + x²)
 I      -= Δgain · x + Δoffset        (output stays continuous)
 ```
 
+### Learning state and confidence
+
+Every step sets a learning state:
+- `learning` when a learning step is taken;
+- otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`.
+
+The parameters also record the learned seconds, the outdoor min/max seen while learning and the time of the last learning step.
+
+```
+confidence = 100 · (0.5 · min(learned_h / 24, 1) + 0.3 · min(outdoor_span / 8, 1) + 0.2 · (1 − min(|I| / 2, 1)))
+```
+
+Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season.
+
 ### Modulating or low load
 
 The floor is the boiler minimum flow (OpenTherm ID 49, or the option) plus the learned `low_load_raise`.
@@ -150,6 +164,12 @@ In simulation this gives 2–4 writes per hour.
 
 ## Persistence
 
-`.storage/otgateway_thermostat.ENTRY_ID` holds the learned curve, the low-load raise, the integral and the heat-up model. It is saved at most every 10 minutes and on shutdown.
+`.storage/otgateway_thermostat.ENTRY_ID` holds:
+- the learned curve with its statistics;
+- the low-load raise;
+- the integral;
+- the heat-up model.
+
+It is saved at most every 10 minutes and on shutdown, included in backups, and deleted when the integration is removed.
 
 The climate entity restores the mode, the manual target and an active override.

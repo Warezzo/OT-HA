@@ -197,3 +197,36 @@ def test_low_load_phase_starts_when_boiler_switches():
         t += 30
     on_lengths = [b[0] - a[0] for a, b in zip(switches, switches[1:], strict=False) if a[1]]
     assert on_lengths and min(on_lengths) >= 12 * 60 - 1
+
+
+def test_learning_state_and_confidence():
+    ctrl = make(learning_settle_min=10, learning_after_target_change_min=0)
+    t = 0.0
+    out = ctrl.step(inp(t, room=18.0, outdoor=5.0))
+    t += 30
+    ctrl.step(inp(t, room=18.0, outdoor=5.0))
+    assert ctrl.state.learning == c.LearningState.ROOM_NOT_STABLE
+    assert ctrl.confidence() == 0
+    for _ in range(int(3 * 3600 / 30)):
+        t += 30
+        out = ctrl.step(inp(t, room=20.0, outdoor=5.0 + (t % 7200) / 1800))
+    assert out is not None
+    assert ctrl.state.learning == c.LearningState.LEARNING
+    assert ctrl.params.learned_seconds > 2 * 3600
+    assert ctrl.params.outdoor_max - ctrl.params.outdoor_min > 3
+    assert 10 < ctrl.confidence() < 100
+
+
+def test_learning_disabled_state():
+    ctrl = make(learning_enabled=False)
+    ctrl.step(inp(0, room=20.0, outdoor=5.0))
+    ctrl.step(inp(30, room=20.0, outdoor=5.0))
+    assert ctrl.state.learning == c.LearningState.DISABLED
+
+
+def test_reset_keeps_boiler_floor():
+    ctrl = make()
+    ctrl.params.gain, ctrl.params.low_load_raise = 7.0, 3.0
+    ctrl.reset_learning()
+    assert ctrl.params.gain == pytest.approx(c.initial_gain(ctrl.cfg))
+    assert ctrl.params.low_load_raise == 3.0

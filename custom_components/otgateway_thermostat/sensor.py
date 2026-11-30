@@ -23,7 +23,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OTGThermostatConfigEntry
-from .controller import ControlMode
+from .controller import ControlMode, LearningState
 from .entity import OTGThermostatEntity
 from .planner import TargetReason
 from .thermostat import SmartThermostat
@@ -33,6 +33,7 @@ from .thermostat import SmartThermostat
 class OTGSensorDescription(SensorEntityDescription):
     value_fn: Callable[[SmartThermostat], Any]
     exists_fn: Callable[[SmartThermostat], bool] = lambda _t: True
+    attrs_fn: Callable[[SmartThermostat], dict[str, Any]] | None = None
 
 
 def _out(attr: str, digits: int = 1) -> Callable[[SmartThermostat], Any]:
@@ -67,6 +68,21 @@ SENSORS: tuple[OTGSensorDescription, ...] = (
         device_class=SensorDeviceClass.TIMESTAMP,
         value_fn=lambda t: t.decision.preheat_start if t.decision else None,
         exists_fn=lambda t: t.plan_cfg.schedule_enabled and t.plan_cfg.preheat_enabled,
+    ),
+    OTGSensorDescription(
+        key="learning_state",
+        translation_key="learning_state",
+        device_class=SensorDeviceClass.ENUM,
+        options=[s.value for s in LearningState],
+        value_fn=lambda t: t.controller.state.learning.value,
+        attrs_fn=lambda t: t.learning_report(),
+    ),
+    OTGSensorDescription(
+        key="learning_confidence",
+        translation_key="learning_confidence",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.controller.confidence(),
     ),
     OTGSensorDescription(
         key="heat_up_rate",
@@ -213,6 +229,14 @@ async def async_setup_entry(
 
 class OTGSensor(OTGThermostatEntity, SensorEntity):
     entity_description: OTGSensorDescription
+    # the learning report changes every step: keep it out of the recorder
+    _unrecorded_attributes = frozenset(
+        {
+            "state", "confidence", "learned_hours", "outdoor_min", "outdoor_max", "last_learned",
+            "curve_gain", "curve_offset", "integral", "curve_at_20", "low_load_raise",
+            "heat_up_rate_below_5", "heat_up_rate_5_12", "heat_up_rate_above_12", "heat_up_episodes",
+        }
+    )
 
     def __init__(self, thermostat: SmartThermostat, description: OTGSensorDescription) -> None:
         super().__init__(thermostat, description.key)
@@ -221,3 +245,8 @@ class OTGSensor(OTGThermostatEntity, SensorEntity):
     @property
     def native_value(self) -> Any:
         return self.entity_description.value_fn(self.thermostat)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any] | None:
+        fn = self.entity_description.attrs_fn
+        return fn(self.thermostat) if fn else None

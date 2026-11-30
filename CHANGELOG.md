@@ -1,5 +1,25 @@
 # Changelog
 
+## 0.4.0
+
+### Added
+- **Learning status** page as the first section of the options. It shows:
+  - what learning is doing now, or why it is waiting;
+  - a confidence percentage;
+  - the learned hours and the outdoor range seen;
+  - slope, offset and residual correction;
+  - the learned curve at −5…15 °C;
+  - the heat-up rate per outdoor band.
+
+  The curve and the heat-up rate can be reset separately.
+- **Curve learning** sensor (state plus a full report in its attributes) and **Curve learning confidence** sensor.
+- Learned data is deleted when the integration is removed.
+- Documentation of what is learned, how long it takes and where it is stored.
+
+### Changed
+- Fast-changing attributes of the climate and learning entities are no longer written to the recorder, so the database does not grow.
+- Resetting the curve keeps the learned minimum-flow raise, which depends on the boiler rather than the house.
+
 ## 0.3.0
 
 ### Added

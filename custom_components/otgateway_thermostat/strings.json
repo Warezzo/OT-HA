@@ -33,10 +33,23 @@
       "init": {
         "title": "Settings",
         "menu_options": {
+          "learning": "Learning status",
           "control": "Boiler and control",
           "temperatures": "Temperatures",
           "schedule": "Schedule and pre-heat",
           "presence": "Presence and arrival"
+        }
+      },
+      "learning": {
+        "title": "Learning status",
+        "description": "**Now:** {state}\n\n**Heating curve** — confidence {confidence}, learned for {hours} of stable room, outdoor range seen {outdoor}, last update {last}.\n\nSlope {gain}, offset {offset}, residual correction {integral}.\n\nFlow for 20 °C in the room: {curve}\n\n**Heat-up rate** (used by pre-heat and arrival, {episodes} warm-ups measured): {rates}\n\nThe curve learns only while the room is stable near the target (within 0.3 °C, for at least 1 h, and 4 h after a target change). It is mostly learned after 15–30 stable hours (2–4 days of normal use); slope and offset keep refining over 1–3 weeks as the outdoor temperature varies, and it keeps adapting through the season. Confidence: 50 % learned hours (full at 24 h), 30 % outdoor range (full at 8 °C), 20 % small residual correction.",
+        "data": {
+          "learning_enabled": "Self-tuning of the curve",
+          "reset_curve": "Reset the learned curve",
+          "reset_heat_up": "Reset the learned heat-up rate"
+        },
+        "data_description": {
+          "reset_curve": "Restarts from the design point. Use it after changing radiators, insulation or the boiler parameters."
         }
       },
       "control": {
@@ -52,7 +65,6 @@
           "cycle_period_min": "Low-load cycle period",
           "min_on_time_min": "Minimum burner on time",
           "min_off_time_min": "Minimum pause",
-          "learning_enabled": "Self-tuning of the curve",
           "kp": "Room correction gain (°C flow per °C room error)",
           "integral_time_min": "Integral time",
           "modulation_sensor": "Gateway modulation sensor name",
@@ -225,6 +237,23 @@
       },
       "arrival_eta": {
         "name": "Arrival ETA"
+      },
+      "learning_state": {
+        "name": "Curve learning",
+        "state": {
+          "learning": "Learning",
+          "disabled": "Disabled",
+          "heating_off": "Heating off",
+          "no_room_sensor": "No room sensor",
+          "no_outdoor": "No outdoor temperature",
+          "hot_water": "Paused – hot water",
+          "room_not_stable": "Waiting – room not stable",
+          "settling": "Waiting – room settling",
+          "after_target_change": "Waiting – recent target change"
+        }
+      },
+      "learning_confidence": {
+        "name": "Curve learning confidence"
       }
     },
     "button": {

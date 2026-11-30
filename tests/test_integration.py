@@ -133,7 +133,7 @@ async def test_options_menu_sections(hass: HomeAssistant, mqtt_mock) -> None:
     user = {
         "outdoor_sensor": "sensor.outdoor", "emitter": "radiators", "design_outdoor_temp": 0, "design_flow_temp": 58,
         "min_flow_temp": 0, "max_flow_temp": 65, "low_load_enabled": True, "cycle_period_min": 45,
-        "min_on_time_min": 12, "min_off_time_min": 10, "learning_enabled": True, "kp": 4,
+        "min_on_time_min": 12, "min_off_time_min": 10, "kp": 4,
         "integral_time_min": 120, "max_boost": 20, "prediction_horizon_min": 0,
         "modulation_sensor": "modulation_level", "boiler_min_kw": 2.5, "boiler_max_kw": 20,
     }
@@ -262,3 +262,44 @@ async def test_presence_away_and_arrival(hass: HomeAssistant, mqtt_mock, freezer
                                    {"entity_id": "climate.otgateway_smart_thermostat", "temperature": 21.0},
                                    blocking=True)
     assert t.manual_target == 21.0 and t.override is None and t.target == 21.0
+
+
+async def test_learning_status_page_and_resets(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+    await t.async_step()
+    t.controller.params.gain = 7.0
+    t.heat_model.record(0.8, 8.0)
+
+    sensor = hass.states.get("sensor.otgateway_smart_thermostat_curve_learning")
+    assert sensor is not None
+    assert "confidence" in sensor.attributes and "curve_at_20" in sensor.attributes
+    assert hass.states.get("sensor.otgateway_smart_thermostat_curve_learning_confidence") is not None
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["menu_options"][0] == "learning"
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "learning"})
+    assert result["type"] is FlowResultType.FORM
+    ph = result["description_placeholders"]
+    assert ph["gain"] == "7.00" and "0.80" in ph["rates"] and "°C →" in ph["curve"]
+
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learning_enabled": True, "reset_curve": True, "reset_heat_up": False}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "reset_curve" not in result["data"]
+    await hass.async_block_till_done()
+    t = hass.config_entries.async_get_entry(entry.entry_id).runtime_data
+    assert t.controller.params.gain != 7.0  # curve reset to the design point
+    assert t.heat_model.episodes == 1  # heat-up model kept
+
+
+async def test_remove_entry_deletes_learned_data(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    await entry.runtime_data.async_step()
+    await entry.runtime_data._async_save(force=True)
+    key = f"{DOMAIN}.{entry.entry_id}"
+    assert key in hass_storage
+    await hass.config_entries.async_remove(entry.entry_id)
+    await hass.async_block_till_done()
+    assert key not in hass_storage

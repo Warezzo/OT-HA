@@ -16,6 +16,8 @@ from homeassistant.config_entries import (
 )
 from homeassistant.core import callback
 from homeassistant.helpers import selector
+from homeassistant.helpers.translation import async_get_translations
+from homeassistant.util import dt as dt_util
 
 from .const import (
     CONF_ARRIVAL_ENABLED,
@@ -182,7 +184,84 @@ class OTGThermostatOptionsFlow(OptionsFlow):
         return self.async_create_entry(data=options)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        return self.async_show_menu(step_id="init", menu_options=["control", "temperatures", "schedule", "presence"])
+        return self.async_show_menu(
+            step_id="init", menu_options=["learning", "control", "temperatures", "schedule", "presence"]
+        )
+
+    async def _learning_placeholders(self) -> dict[str, str]:
+        entry = self.config_entry
+        thermostat = getattr(entry, "runtime_data", None)
+        na = "—"
+        if thermostat is None or not hasattr(thermostat, "learning_report"):
+            return dict.fromkeys(
+                ("state", "confidence", "hours", "outdoor", "gain", "offset", "integral", "curve", "rates",
+                 "episodes", "last"),
+                na,
+            )
+        rep = thermostat.learning_report()
+        language = self.hass.config.language
+        translations = await async_get_translations(self.hass, language, "entity", {DOMAIN})
+        state = translations.get(
+            f"component.{DOMAIN}.entity.sensor.learning_state.state.{rep['state']}", rep["state"]
+        )
+
+        def num(value: Any, unit: str = "", digits: int = 1) -> str:
+            return na if value is None else f"{value:.{digits}f}{unit}"
+
+        outdoor = (
+            f"{rep['outdoor_min']:.1f} … {rep['outdoor_max']:.1f} °C"
+            if rep["outdoor_min"] is not None and rep["outdoor_max"] is not None
+            else na
+        )
+        curve = " · ".join(f"{o} °C → {v:.0f} °C" for o, v in rep["curve_at_20"].items())
+        rates = " · ".join(
+            f"{label}: {num(rep[key], ' °C/h', 2)}"
+            for label, key in (
+                ("< 5 °C", "heat_up_rate_below_5"),
+                ("5–12 °C", "heat_up_rate_5_12"),
+                ("> 12 °C", "heat_up_rate_above_12"),
+            )
+        )
+        last = na
+        if rep["last_learned"]:
+            last_dt = dt_util.parse_datetime(rep["last_learned"])
+            if last_dt:
+                last = dt_util.as_local(last_dt).strftime("%Y-%m-%d %H:%M")
+        return {
+            "state": state,
+            "confidence": f"{rep['confidence']} %",
+            "hours": num(rep["learned_hours"], " h"),
+            "outdoor": outdoor,
+            "gain": num(rep["curve_gain"], "", 2),
+            "offset": num(rep["curve_offset"], " °C", 1),
+            "integral": num(rep["integral"], " °C", 1),
+            "curve": curve,
+            "rates": rates,
+            "episodes": str(rep["heat_up_episodes"]),
+            "last": last,
+        }
+
+    async def async_step_learning(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_LEARNING): selector.BooleanSelector(),
+                vol.Optional("reset_curve", default=False): selector.BooleanSelector(),
+                vol.Optional("reset_heat_up", default=False): selector.BooleanSelector(),
+            }
+        )
+        if user_input is not None:
+            reset_curve = user_input.pop("reset_curve", False)
+            reset_heat_up = user_input.pop("reset_heat_up", False)
+            thermostat = getattr(self.config_entry, "runtime_data", None)
+            if (reset_curve or reset_heat_up) and thermostat is not None:
+                await thermostat.async_reset_learning(curve=reset_curve, heat_up=reset_heat_up)
+            return self.async_create_entry(data={**self.config_entry.options, **user_input})
+        suggested = {CONF_LEARNING: self._current(CONF_LEARNING)}
+        return self.async_show_form(
+            step_id="learning",
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            description_placeholders=await self._learning_placeholders(),
+        )
 
     async def async_step_control(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         schema = vol.Schema(
@@ -197,7 +276,6 @@ class OTGThermostatOptionsFlow(OptionsFlow):
                 vol.Required(CONF_CYCLE_PERIOD): _num(15, 120, 1, "min"),
                 vol.Required(CONF_MIN_ON): _num(3, 60, 1, "min"),
                 vol.Required(CONF_MIN_OFF): _num(3, 60, 1, "min"),
-                vol.Required(CONF_LEARNING): selector.BooleanSelector(),
                 vol.Required(CONF_KP): _num(0.5, 15, 0.1),
                 vol.Required(CONF_TI): _num(20, 600, 5, "min"),
                 vol.Required(CONF_MAX_BOOST): _num(0, 30, 1, "°C"),

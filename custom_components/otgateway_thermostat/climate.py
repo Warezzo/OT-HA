@@ -60,6 +60,14 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
     _attr_min_temp = 5.0
     _attr_max_temp = 28.0
     _attr_target_temperature_step = 0.1
+    # values that change every control step stay out of the recorder (sensors have them)
+    _unrecorded_attributes = frozenset(
+        {
+            "control_mode", "requested_flow", "flow_setpoint", "duty", "room_trend", "room_predicted",
+            "outdoor_temperature", "heat_up_rate", "curve_gain", "curve_offset", "low_load_raise",
+            "arrival_eta_min", "preheat_start",
+        }
+    )
 
     def __init__(self, thermostat: SmartThermostat) -> None:
         super().__init__(thermostat, "climate")

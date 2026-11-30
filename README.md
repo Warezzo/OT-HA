@@ -14,7 +14,7 @@ OTGateway stays the OpenTherm transport. Everything else runs in Home Assistant 
 
 Each feature has its own on/off switch, and every value can be changed.
 
-> **Status:** 0.3.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
+> **Status:** 0.4.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
 
 ---
 
@@ -25,6 +25,7 @@ Each feature has its own on/off switch, and every value can be changed.
 - [Requirements](#requirements)
 - [Installation](#installation)
 - [Configuration](#configuration)
+- [What it learns, how long it takes, where it is stored](#what-it-learns-how-long-it-takes-where-it-is-stored)
 - [Modes and priorities](#modes-and-priorities)
 - [Entities](#entities)
 - [Migrating existing automations](#migrating-existing-automations)
@@ -124,7 +125,19 @@ The integration checks that the gateway publishes on `PREFIX/state` before creat
 
 ## Configuration
 
-Open **Configure** on the integration. The options are grouped in four sections.
+Open **Configure** on the integration. The options page has five sections.
+
+### Learning status
+
+The first section shows what has been learned so far:
+- what learning is doing now, and why it may be waiting;
+- a confidence percentage;
+- the learned hours and the outdoor range seen;
+- slope, offset and residual correction;
+- the flow the curve gives at −5…15 °C outdoor;
+- the learned heat-up rates.
+
+From here you can turn self-tuning on or off and reset the curve and the heat-up rate separately.
 
 ### Boiler and control
 
@@ -135,7 +148,6 @@ Open **Configure** on the integration. The options are grouped in four sections.
 | Low-load cycling | on | |
 | Low-load cycle period | 45 min | Length of one on+off cycle |
 | Minimum burner on time / minimum pause | 12 / 10 min | Respected in every mode |
-| Self-tuning of the curve | on | |
 | Room correction gain | 4 | °C of flow per °C of room error |
 | Integral time | 120 min | |
 | Maximum warm-up boost | 20 °C | 0 disables the boost |
@@ -173,6 +185,27 @@ Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 1
 | Minimum approach speed | 10 km/h | Below this a person is not considered to be heading home |
 | Arrival margin | 10 min | |
 
+## What it learns, how long it takes, where it is stored
+
+| What | When it learns | How long |
+|---|---|---|
+| **Heating curve** (slope and offset) | Only while the room is stable near the target: within 0.3 °C, trend below 0.15 °C/h, for at least 1 h, and at least 4 h after a target change. Not during hot water, overshoot or without an outdoor temperature | Mostly learned after **15–30 stable hours** (2–4 days of normal use). Slope and offset are refined over **1–3 weeks** as the outdoor temperature varies, and the curve keeps adapting through the season |
+| **Heat-up rate** (for pre-heat and arrival) | Every warm-up of at least 1 °C that reaches the target, per outdoor band (< 5, 5–12, ≥ 12 °C) | Usable after the first warm-up in a band, settled after **3–5** warm-ups |
+| **Minimum stable flow** (low load) | When the boiler stops by itself during a cycle (+1 °C), or after 6 clean cycles (−1 °C) | A few cycles |
+
+In the simulation, a design point wrong by 10–17 °C was corrected to within about 2 °C in 2 days. These figures come from the closed-loop simulation; a real house can be faster or slower.
+
+The **Curve learning** sensor shows the current state (*learning*, or what it is waiting for) and has the whole report as attributes. **Curve learning confidence** gives a 0–100 % summary:
+- 50 % from learned hours (full at 24 h);
+- 30 % from the outdoor range seen (full at 8 °C);
+- 20 % from how small the residual correction is.
+
+**Storage**
+- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral and the heat-up rates. It is written at most every 10 minutes and at shutdown, and it is included in Home Assistant backups.
+- **Thermostat state:** mode, manual target and any active override are restored from the climate entity state.
+- **Settings:** in the config entry (`/config/.storage/core.config_entries`).
+- **Removal:** removing the integration deletes the learned data.
+
 ## Modes and priorities
 
 The climate entity offers **heat** (manual), **off** and, when a schedule or presence is enabled, **auto**.
@@ -207,6 +240,8 @@ In auto mode:
 | Flow–return ΔT | °C |
 | Next pre-heat start | Timestamp. Only when pre-heat is enabled |
 | Arrival ETA | Minutes. Only when arrival is enabled |
+| Curve learning | `learning` or the reason it is waiting. Attributes: the full learning report |
+| Curve learning confidence | 0–100 % |
 | Learned curve gain/offset, heat-up rate, minimum stable flow, integral | Diagnostics |
 | Reset learned curve | Button: resets the learned curve and heat-up rate |
 

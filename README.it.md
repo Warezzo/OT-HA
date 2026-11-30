@@ -14,7 +14,7 @@ OTGateway resta il trasporto OpenTherm. Tutto il resto gira in Home Assistant e 
 
 Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 
-> **Stato:** versione 0.3.0, in uso su una Riello Residence HM 25 KIS. Simulata e coperta da test (vedi [Sviluppo](#sviluppo)). Sono benvenuti riscontri da altre caldaie.
+> **Stato:** versione 0.4.0, in uso su una Riello Residence HM 25 KIS. Simulata e coperta da test (vedi [Sviluppo](#sviluppo)). Sono benvenuti riscontri da altre caldaie.
 
 ## Funzioni
 
@@ -69,12 +69,20 @@ Poi vai in **Impostazioni → Dispositivi e servizi → Aggiungi integrazione �
 
 ## Opzioni
 
-Dal pulsante **Configura** trovi quattro sezioni:
+Dal pulsante **Configura** trovi cinque sezioni:
 
+0. **Stato apprendimento:**
+   - cosa sta facendo l'apprendimento adesso, o cosa sta aspettando;
+   - l'affidabilità in percentuale;
+   - le ore apprese e le temperature esterne viste;
+   - pendenza, offset e correzione residua;
+   - la mandata che la curva dà da −5 a 15 °C esterni;
+   - le velocità di riscaldamento apprese.
+
+   Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva e la velocità di riscaldamento.
 1. **Caldaia e regolazione:**
    - mandata minima (0 = letta dalla caldaia) e massima;
    - cicli a basso carico, con periodo, accensione minima e pausa minima;
-   - autotaratura della curva;
    - guadagno e tempo integrale della correzione ambiente;
    - spinta massima in riscaldamento rapido e orizzonte di previsione;
    - nome del sensore di modulazione, potenza minima e massima della caldaia.
@@ -88,6 +96,20 @@ Dal pulsante **Configura** trovi quattro sezioni:
    - interruttore dell'arrivo, distanza massima (30 km), velocità minima di avvicinamento (10 km/h) e margine (10 min).
 
 Le descrizioni complete con tutti i valori predefiniti sono nel [README in inglese](README.md#configuration).
+
+## Cosa impara, in quanto tempo, dove lo salva
+
+- **Curva climatica.** Impara solo quando la stanza è stabile vicino al target: entro 0,3 °C, da almeno 1 ora e almeno 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. In simulazione un punto di progetto sbagliato di 10–17 °C è stato corretto entro circa 2 °C in 2 giorni.
+- **Velocità di riscaldamento** (usata da preriscaldamento e arrivo). Si aggiorna a ogni riscaldamento di almeno 1 °C, per fascia di temperatura esterna. Si stabilizza dopo **3–5 riscaldamenti**.
+- **Mandata minima stabile.** Si regola in pochi cicli.
+
+Il sensore **Apprendimento curva** mostra lo stato attuale e ha tutto il riepilogo negli attributi. **Affidabilità curva appresa** riassume in percentuale: 50 % ore apprese, 30 % ampiezza delle temperature esterne viste, 20 % correzione residua.
+
+**Dove sono i dati**
+- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale e velocità di riscaldamento. Viene scritto al massimo ogni 10 minuti e allo spegnimento, ed è incluso nei backup di Home Assistant.
+- **Stato del termostato:** modalità, target manuale ed eventuale modifica temporanea vengono ripristinati dallo stato dell'entità climate.
+- **Impostazioni:** nella voce di configurazione dell'integrazione.
+- **Rimozione:** rimuovendo l'integrazione vengono cancellati anche i dati appresi.
 
 ## Modalità e priorità
 

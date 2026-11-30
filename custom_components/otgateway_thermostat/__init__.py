@@ -27,5 +27,14 @@ async def async_unload_entry(hass: HomeAssistant, entry: OTGThermostatConfigEntr
     return unloaded
 
 
+async def async_remove_entry(hass: HomeAssistant, entry: OTGThermostatConfigEntry) -> None:
+    """Delete the learned data when the integration is removed."""
+    from homeassistant.helpers.storage import Store
+
+    from .const import DOMAIN, STORE_VERSION
+
+    await Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}").async_remove()
+
+
 async def _async_reload(hass: HomeAssistant, entry: OTGThermostatConfigEntry) -> None:
     await hass.config_entries.async_reload(entry.entry_id)

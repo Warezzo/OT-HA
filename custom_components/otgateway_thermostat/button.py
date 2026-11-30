@@ -27,4 +27,4 @@ class ResetLearningButton(OTGThermostatEntity, ButtonEntity):
         super().__init__(thermostat, "reset_learning")
 
     async def async_press(self) -> None:
-        await self.thermostat.async_reset_learning()
+        await self.thermostat.async_reset_learning(curve=True, heat_up=True)
