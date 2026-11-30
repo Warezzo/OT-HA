@@ -1,4 +1,4 @@
-<img src="custom_components/otgateway_thermostat/brand/icon.png" alt="" width="96" align="right">
+<img src="custom_components/otgateway_thermostat/brand/icon.png" alt="" width="70" align="right">
 
 # OTGateway Smart Thermostat
 
@@ -17,11 +17,6 @@ OTGateway stays the OpenTherm transport. Everything else runs in Home Assistant 
 Each feature has its own on/off switch, and every value can be changed.
 
 > **Status:** 0.4.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
-
-
-
-
-
 
 ---
 
