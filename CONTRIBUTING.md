@@ -30,3 +30,7 @@ python tests/simulation.py
 - One topic per PR, with a short description of the behaviour change.
 - CI (hassfest and tests) must pass.
 - Update `CHANGELOG.md` and the documentation when options or behaviour change.
+
+## Releases
+
+Releases are automatic. Bump `version` in `manifest.json` and add a `## VERSION – Title` section at the top of `CHANGELOG.md`. When that reaches `main` and the checks pass, the workflow creates the tag (`VERSION`, without `v`) and the GitHub release with those notes. HACS and the Marketplace pick up the new version from the release.

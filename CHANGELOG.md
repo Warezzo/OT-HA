@@ -1,11 +1,11 @@
 # Changelog
 
-## 0.4.2
+## 0.4.2 – Integration icon
 
 ### Added
 - Integration icon (`brand/icon.png`, `brand/icon@2x.png`), shown by Home Assistant 2026.3+ and in the Marketplace / HACS listing. The SVG source is in `docs/icon.svg`.
 
-## 0.4.1
+## 0.4.1 – Fixes: minimum flow and warm-up boost
 
 ### Fixed
 - **Flow setpoint below the boiler minimum.** When the boiler had not reported its minimum CH setpoint yet (OpenTherm ID 49 reads 0, for example right after a gateway reboot), the floor fell back to the gateway's own minimum setting (often 20 °C), so setpoints such as 36 °C could be sent. The floor now uses the last known boiler minimum (persisted) or 40 °C.
@@ -14,7 +14,7 @@
 ### Added
 - `warm_up_boost` attribute on the climate entity.
 
-## 0.4.0
+## 0.4.0 – Learning status page and learning sensors
 
 ### Added
 - **Learning status** page as the first section of the options. It shows:
@@ -34,7 +34,7 @@
 - Fast-changing attributes of the climate and learning entities are no longer written to the recorder, so the database does not grow.
 - Resetting the curve keeps the learned minimum-flow raise, which depends on the boiler rather than the house.
 
-## 0.3.0
+## 0.3.0 – Schedule, optimum start, presence and arrival
 
 ### Added
 - **Schedule** support through any Home Assistant Schedule helper (or an on/off entity): comfort inside, eco outside, in the new climate **auto** mode.
@@ -49,12 +49,14 @@
 ### Changed
 - An orderly stop leaves the gateway on the curve value for the current target (the away temperature when away).
 
-## 0.2.0
+## 0.2.0 – Predictive dynamic flow
+
 - Predictive dynamic flow: room trend, predicted room temperature, proportional term on the predicted error.
 - Smooth warm-up boost, conditional integral, predictive overshoot protection.
 - Requested flow filtered; fast setpoint path only after a target change.
 - Low-load phases start when the boiler actually switches.
 - Learning waits 4 h after a target change; the integral is persisted; stale room sensor detection.
 
-## 0.1.0
+## 0.1.0 – First version
+
 - First version: native OTGateway (Laxilef) MQTT link, weather-compensated curve with self-tuning, PI room correction, low-load cycling with adaptive floor, diagnostic sensors.

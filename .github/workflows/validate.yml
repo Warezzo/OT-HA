@@ -5,6 +5,9 @@ on:
   pull_request:
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
   hacs:
     # the HACS action (and HACS itself) only works with public repositories
@@ -38,3 +41,42 @@ jobs:
           python-version: "3.13"
       - run: pip install ruff
       - run: ruff check custom_components tests --select E,F,W,B,UP,SIM,I --ignore E501,UP007,UP045,SIM108
+
+  # Creates the GitHub release when main carries a version (manifest.json) that has no release yet.
+  # Title and notes come from the matching "## VERSION – Title" section of CHANGELOG.md.
+  release:
+    needs: [hassfest, tests, lint]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+      - name: Read version and changelog
+        id: meta
+        run: |
+          version=$(python3 -c "import json;print(json.load(open('custom_components/otgateway_thermostat/manifest.json'))['version'])")
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          python3 - "$version" <<'PY'
+          import re, sys, os
+          version = sys.argv[1]
+          text = open("CHANGELOG.md", encoding="utf-8").read()
+          m = re.search(rf"^## {re.escape(version)}(?:\s+[–-]\s+([^\n]*))?[ \t]*$(.*?)(?=^## |\Z)", text, re.M | re.S)
+          if not m:
+              sys.exit(f"CHANGELOG.md has no section for {version}")
+          title = f"{version} – {m.group(1).strip()}" if m.group(1) else version
+          open("release_notes.md", "w", encoding="utf-8").write(m.group(2).strip() + "\n")
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"title={title}\n")
+          PY
+      - name: Create release if missing
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ steps.meta.outputs.version }}
+          TITLE: ${{ steps.meta.outputs.title }}
+        run: |
+          if gh release view "$VERSION" >/dev/null 2>&1; then
+            echo "Release $VERSION already exists"
+            exit 0
+          fi
+          gh release create "$VERSION" --target "$GITHUB_SHA" --title "$TITLE" --notes-file release_notes.md --latest
