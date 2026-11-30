@@ -14,14 +14,15 @@ Open an issue with:
 
 ```bash
 python -m venv .venv && . .venv/bin/activate
-pip install pytest-homeassistant-custom-component ruff
+pip install -r requirements_test.txt ruff   # Python 3.14; requirements_test_min.txt for the oldest supported HA (Python 3.13)
 pytest
 ruff check custom_components tests
 python tests/simulation.py
 ```
 
 - `controller.py` and `planner.py` must stay free of Home Assistant imports, so they can be unit tested and simulated.
-- Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`.
+- Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`. `tests/test_closed_loop.py` runs a few scenarios of the same simulation with pass/fail limits.
+- When Home Assistant releases a new version, bump `requirements_test.txt`. Raise `requirements_test_min.txt` together with `hacs.json` and the README requirements.
 - Keep writes to the gateway rare: every accepted `settings/set` is a flash write.
 - User-facing strings go in `strings.json`, `translations/en.json` and `translations/it.json`. Do not use angle brackets (hassfest rejects them).
 

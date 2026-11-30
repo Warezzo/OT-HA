@@ -3,17 +3,25 @@
 from __future__ import annotations
 
 import json
+from datetime import timedelta
 from unittest.mock import patch
 
+import pytest
 from homeassistant import config_entries
+from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
     async_fire_mqtt_message,
 )
 
-from custom_components.otgateway_thermostat.const import DOMAIN
+from custom_components.otgateway_thermostat.const import (
+    DOMAIN,
+    FEEDBACK_RESEND_S,
+    ROOM_SENSOR_STALE_S,
+)
 
 PREFIX = "otgateway_abc123"
 STATE = {
@@ -61,6 +69,29 @@ async def _setup(hass: HomeAssistant, mqtt_mock, room="19.5", outdoor="14"):
     return entry
 
 
+def _heating_cmds(mqtt_mock):
+    return [p["heating"] for p in _published(mqtt_mock, f"{PREFIX}/settings/set") if "heating" in p]
+
+
+def _hub_settings_are(hass, settings) -> bool:
+    """What the hub holds now (a dropped MQTT message would leave the old settings)."""
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    return entry.runtime_data.hub.settings == settings
+
+
+async def _confirm_sent(hass, mqtt_mock):
+    """The gateway reports back what we sent last (regulators off)."""
+    sent = _published(mqtt_mock, f"{PREFIX}/settings/set")[-1]["heating"]
+    settings = {**SETTINGS, "equitherm": {"enabled": False}, "pid": {"enabled": False},
+                "heating": {**SETTINGS["heating"], **sent}}
+    # A broker delivers live updates to existing subscribers with retain=0 (Home Assistant
+    # drops a second retained message on a topic it is already subscribed to).
+    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(settings))
+    await hass.async_block_till_done()
+    assert _hub_settings_are(hass, settings)
+    return settings
+
+
 async def test_setup_takes_control_and_sends_setpoint(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, mqtt_mock)
     await entry.runtime_data.async_step()
@@ -69,17 +100,20 @@ async def test_setup_takes_control_and_sends_setpoint(hass: HomeAssistant, mqtt_
     sent = _published(mqtt_mock, f"{PREFIX}/settings/set")
     assert any(p.get("equitherm", {}).get("enabled") is False and p.get("pid", {}).get("enabled") is False for p in sent)
     heating_cmds = [p["heating"] for p in sent if "target" in p.get("heating", {})]
-    assert heating_cmds
-    assert heating_cmds[-1]["target"] >= 40  # never below the boiler minimum
+    # room 19.5 for a 20.0 target, 14 °C outdoor: curve 33.9 °C + warm-up boost 16 °C
+    assert heating_cmds[-1]["enabled"] is True
+    assert heating_cmds[-1]["target"] == 50.0
 
     state = hass.states.get("climate.otgateway_smart_thermostat")
     assert state is not None
     assert state.state == "heat"
     assert state.attributes["current_temperature"] == 19.5
-    assert state.attributes["control_mode"] in ("warm_up", "low_load_on", "low_load_off", "modulating", "satisfied")
+    assert state.attributes["control_mode"] == "warm_up"
+    assert state.attributes["warm_up_boost"] == 16.0
 
+    # the gateway reports power min 0 (unknown): the configured 2.5 kW minimum is used, flame at 0 %
     power = hass.states.get("sensor.otgateway_smart_thermostat_estimated_boiler_power")
-    assert power is not None and float(power.state) == 2.5  # min power with flame at 0 %
+    assert power is not None and float(power.state) == 2.5
 
 
 async def test_turn_off_disables_heating(hass: HomeAssistant, mqtt_mock) -> None:
@@ -92,19 +126,18 @@ async def test_turn_off_disables_heating(hass: HomeAssistant, mqtt_mock) -> None
     assert sent[-1]["enabled"] is False
 
 
-async def test_no_duplicate_writes(hass: HomeAssistant, mqtt_mock) -> None:
+async def test_no_duplicate_writes(hass: HomeAssistant, mqtt_mock, freezer) -> None:
     entry = await _setup(hass, mqtt_mock, outdoor="0")
     t = entry.runtime_data
     await t.async_step()
     n1 = len(_published(mqtt_mock, f"{PREFIX}/settings/set"))
-    # gateway confirms what we sent
-    sent = _published(mqtt_mock, f"{PREFIX}/settings/set")[-1]["heating"]
-    settings = {**SETTINGS, "equitherm": {"enabled": False}, "pid": {"enabled": False},
-                "heating": {**SETTINGS["heating"], **sent}}
-    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(settings), retain=True)
-    await hass.async_block_till_done()
+    await _confirm_sent(hass, mqtt_mock)
+    assert not t.hub.regulators_enabled  # the confirmation really reached the hub
     for _ in range(5):
         await t.async_step()
+    # past the feedback re-send interval too: nothing differs, so nothing is re-sent
+    freezer.tick(timedelta(seconds=FEEDBACK_RESEND_S + 10))
+    await t.async_step()
     assert len(_published(mqtt_mock, f"{PREFIX}/settings/set")) == n1
 
 
@@ -169,7 +202,6 @@ async def _setup_with(hass, mqtt_mock, options, room="19.0"):
 async def test_schedule_auto_mode_and_override(hass: HomeAssistant, mqtt_mock) -> None:
     from datetime import timedelta
 
-    from homeassistant.util import dt as dt_util
 
     nxt = dt_util.utcnow() + timedelta(hours=2)
     hass.states.async_set("schedule.home", "off", {"next_event": nxt.isoformat()})
@@ -204,7 +236,6 @@ async def test_schedule_auto_mode_and_override(hass: HomeAssistant, mqtt_mock) -
 async def test_preheat_starts_before_schedule(hass: HomeAssistant, mqtt_mock) -> None:
     from datetime import timedelta
 
-    from homeassistant.util import dt as dt_util
 
     # room 18, comfort 21, default rate 1 °C/h -> 3 h + 10 min margin; event in 2 h -> pre-heat now
     hass.states.async_set("schedule.home", "off", {"next_event": (dt_util.utcnow() + timedelta(hours=2)).isoformat()})
@@ -216,7 +247,8 @@ async def test_preheat_starts_before_schedule(hass: HomeAssistant, mqtt_mock) ->
     state = hass.states.get("climate.otgateway_smart_thermostat")
     assert state.attributes["target_reason"] == "preheat"
     assert state.attributes["temperature"] == 21.0
-    assert hass.states.get("sensor.otgateway_smart_thermostat_next_pre_heat_start") is not None
+    start = dt_util.parse_datetime(state.attributes["preheat_start"])
+    assert start is not None and start <= dt_util.utcnow()
 
 
 async def test_presence_away_and_arrival(hass: HomeAssistant, mqtt_mock, freezer) -> None:
@@ -324,3 +356,170 @@ async def test_floor_never_below_boiler_minimum_when_unknown(hass: HomeAssistant
         await t.async_step()
     targets = [p["heating"]["target"] for p in _published(mqtt_mock, f"{PREFIX}/settings/set") if "target" in p.get("heating", {})]
     assert targets and min(targets) >= 40
+
+
+# ---- safety paths and gateway feedback
+
+
+async def test_ha_stop_leaves_boiler_on_the_curve(hass: HomeAssistant, mqtt_mock) -> None:
+    """Without Home Assistant the boiler must keep heating on the plain curve (no boost, no cycling)."""
+    entry = await _setup(hass, mqtt_mock, outdoor="0")
+    t = entry.runtime_data
+    await t.async_step()
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    # design point: 55 °C at 0 °C outdoor for a 20 °C room
+    assert _heating_cmds(mqtt_mock)[-1] == {"enabled": True, "target": 55.0}
+
+
+async def test_unload_leaves_boiler_on_the_curve(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock, outdoor="0")
+    await entry.runtime_data.async_step()
+    assert await hass.config_entries.async_unload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert _heating_cmds(mqtt_mock)[-1] == {"enabled": True, "target": 55.0}
+
+
+async def test_stop_in_off_mode_keeps_heating_off(hass: HomeAssistant, mqtt_mock) -> None:
+    await _setup(hass, mqtt_mock, outdoor="0")
+    await hass.services.async_call("climate", "set_hvac_mode",
+                                   {"entity_id": "climate.otgateway_smart_thermostat", "hvac_mode": "off"},
+                                   blocking=True)
+    hass.bus.async_fire(EVENT_HOMEASSISTANT_STOP)
+    await hass.async_block_till_done()
+    assert _heating_cmds(mqtt_mock)[-1]["enabled"] is False
+
+
+async def test_gateway_back_online_gets_the_command_again(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    await entry.runtime_data.async_step()
+    await _confirm_sent(hass, mqtt_mock)
+    before = _heating_cmds(mqtt_mock)
+    async_fire_mqtt_message(hass, f"{PREFIX}/status", "offline")
+    await hass.async_block_till_done()
+    assert _heating_cmds(mqtt_mock) == before
+    async_fire_mqtt_message(hass, f"{PREFIX}/status", "online")
+    await hass.async_block_till_done()
+    after = _heating_cmds(mqtt_mock)
+    assert len(after) == len(before) + 1
+    assert after[-1]["target"] == before[-1]["target"]
+
+
+async def test_gateway_drift_is_corrected_but_rate_limited(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    """Target changed from the gateway web page: re-sent, but not more often than every FEEDBACK_RESEND_S."""
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+    await t.async_step()
+    settings = await _confirm_sent(hass, mqtt_mock)
+    sent = t.output.flow_setpoint
+    settings["heating"]["target"] = sent + 7
+    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(settings))
+    await hass.async_block_till_done()
+    n = len(_heating_cmds(mqtt_mock))
+
+    freezer.tick(timedelta(seconds=FEEDBACK_RESEND_S - 30))
+    await t.async_step()
+    assert len(_heating_cmds(mqtt_mock)) == n
+
+    freezer.tick(timedelta(seconds=40))
+    await t.async_step()
+    cmds = _heating_cmds(mqtt_mock)
+    assert len(cmds) == n + 1
+    assert cmds[-1]["target"] == t.output.flow_setpoint != sent + 7
+
+
+async def test_presets_set_the_manual_target(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+    await hass.services.async_call("climate", "set_preset_mode",
+                                   {"entity_id": "climate.otgateway_smart_thermostat", "preset_mode": "eco"},
+                                   blocking=True)
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.attributes["preset_mode"] == "eco"
+    assert state.attributes["temperature"] == 19.0  # default eco preset
+    assert t.manual_target == 19.0 and t.override is None
+
+    # a manual change leaves the preset
+    await hass.services.async_call("climate", "set_temperature",
+                                   {"entity_id": "climate.otgateway_smart_thermostat", "temperature": 20.5},
+                                   blocking=True)
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.attributes["preset_mode"] == "none" and state.attributes["temperature"] == 20.5
+
+
+async def test_silent_room_sensor_falls_back_to_the_curve(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    entry = await _setup(hass, mqtt_mock, outdoor="0")
+    t = entry.runtime_data
+    await t.async_step()
+    assert t.mode == "warm_up"
+    freezer.tick(timedelta(seconds=ROOM_SENSOR_STALE_S - 60))
+    await t.async_step()
+    assert t.room_temp == 19.5
+    freezer.tick(timedelta(seconds=120))
+    await t.async_step()
+    assert t.room_temp is None
+    assert t.mode == "no_sensor"
+    assert t.output.heating_enabled and t.output.flow_setpoint == 55.0  # plain curve at the design point
+
+
+async def test_burner_starts_counted_without_hot_water(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+
+    async def state(flame: bool, dhw: bool = False) -> None:
+        data = json.loads(json.dumps(STATE))
+        data["slave"]["flame"] = flame
+        data["slave"]["dhw"]["active"] = dhw
+        async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(data))
+        await hass.async_block_till_done()
+
+    for flame in (False, True, False, True):
+        await state(flame)
+    assert t.starts_last_hour == 2
+    await state(False, dhw=True)
+    await state(True, dhw=True)  # hot water: not a heating start
+    assert t.starts_last_hour == 2
+    await t.async_step()
+    assert hass.states.get("sensor.otgateway_smart_thermostat_burner_starts_last_hour").state == "2"
+
+
+async def test_power_from_gateway_limits(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    data = json.loads(json.dumps(STATE))
+    data["slave"]["power"] = {"min": 3.5, "max": 24}
+    async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(data))
+    async_fire_mqtt_message(hass, f"{PREFIX}/sensors/modulation_level", json.dumps({"value": 50, "connected": True}))
+    await hass.async_block_till_done()
+    assert entry.runtime_data.power_kw == 13.75
+
+
+async def test_learned_data_restored_and_clamped(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=PREFIX)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1, "minor_version": 1, "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"params": {"gain": 4.5, "offset": 30.0, "low_load_raise": 2.0},
+                 "integral": 99.0, "boiler_min_flow": 38.0},
+    }
+    hass.states.async_set("sensor.room", "20", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    t = entry.runtime_data
+    assert t.controller.params.gain == 4.5
+    assert t.controller.params.offset == 12.0  # clamped
+    assert t.controller.params.low_load_raise == 2.0
+    assert t.controller.state.integral == t.cfg.integral_limit
+    assert t._boiler_min_seen == 38.0
+
+
+async def test_unknown_stored_format_is_ignored(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=PREFIX)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1, "minor_version": 1, "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"params": {"gain": 4.5, "future_field": 1}},
+    }
+    hass.states.async_set("sensor.room", "20", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    assert entry.runtime_data.controller.params.gain == pytest.approx(3.4936, abs=1e-3)  # design point
