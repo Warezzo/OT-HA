@@ -18,6 +18,11 @@ Each feature has its own on/off switch, and every value can be changed.
 
 > **Status:** 0.4.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
 
+
+
+
+
+
 ---
 
 ## Contents
