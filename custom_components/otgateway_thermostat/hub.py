@@ -1,0 +1,285 @@
+"""MQTT link to an OTGateway (Laxilef firmware).
+
+Topics used, with ``<prefix>`` being the "Prefix" set in the gateway MQTT page:
+
+* ``<prefix>/status``           ``online`` / ``offline`` (last will)
+* ``<prefix>/state``            JSON with ``slave`` (boiler) and ``master`` data
+* ``<prefix>/settings``         JSON with the gateway settings
+* ``<prefix>/settings/set``     partial JSON to change settings
+* ``<prefix>/sensors/<name>``   JSON ``{"value": ..., "connected": ...}``
+"""
+
+from __future__ import annotations
+
+import json
+import logging
+import time
+from collections.abc import Callable
+from typing import Any, Optional
+
+from homeassistant.components import mqtt
+from homeassistant.components.mqtt.models import ReceiveMessage
+from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
+
+from .const import FEEDBACK_RESEND_S
+
+_LOGGER = logging.getLogger(__name__)
+
+
+def _get(data: dict[str, Any], *path: str) -> Any:
+    for key in path:
+        if not isinstance(data, dict):
+            return None
+        data = data.get(key)  # type: ignore[assignment]
+    return data
+
+
+def _float(value: Any) -> Optional[float]:
+    try:
+        return None if value is None else float(value)
+    except (TypeError, ValueError):
+        return None
+
+
+class OTGatewayHub:
+    """Keeps the latest gateway data and sends commands."""
+
+    def __init__(self, hass: HomeAssistant, prefix: str, modulation_sensor: str) -> None:
+        self.hass = hass
+        self.prefix = prefix.strip().rstrip("/")
+        self.modulation_sensor = modulation_sensor
+        self.state: dict[str, Any] = {}
+        self.settings: dict[str, Any] = {}
+        self.sensors: dict[str, dict[str, Any]] = {}
+        self.online: Optional[bool] = None
+        self.last_message: Optional[float] = None
+        self._unsubs: list[CALLBACK_TYPE] = []
+        self._listeners: list[Callable[[str], None]] = []
+
+        self._sent_enabled: Optional[bool] = None
+        self._sent_target: Optional[float] = None
+        self._sent_at: float = -1e9
+
+    # ------------------------------------------------------------- lifecycle
+    async def async_start(self) -> None:
+        await mqtt.async_wait_for_mqtt_client(self.hass)
+        p = self.prefix
+        self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/status", self._on_status))
+        self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/state", self._on_state))
+        self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/settings", self._on_settings))
+        self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/sensors/+", self._on_sensor))
+
+    @callback
+    def async_stop(self) -> None:
+        for unsub in self._unsubs:
+            unsub()
+        self._unsubs.clear()
+
+    @callback
+    def add_listener(self, listener: Callable[[str], None]) -> CALLBACK_TYPE:
+        self._listeners.append(listener)
+
+        @callback
+        def remove() -> None:
+            self._listeners.remove(listener)
+
+        return remove
+
+    @callback
+    def _notify(self, what: str) -> None:
+        for listener in list(self._listeners):
+            listener(what)
+
+    # -------------------------------------------------------------- handlers
+    @staticmethod
+    def _json(msg: ReceiveMessage) -> Optional[dict[str, Any]]:
+        if not msg.payload:
+            return None
+        try:
+            data = json.loads(msg.payload)
+        except (ValueError, TypeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    @callback
+    def _seen(self, msg: ReceiveMessage) -> None:
+        self.last_message = time.monotonic()
+        if not msg.retain and self.online is None:
+            self.online = True
+
+    @callback
+    def _on_status(self, msg: ReceiveMessage) -> None:
+        payload = str(msg.payload).strip().lower()
+        was_online = self.online
+        self.online = payload == "online"
+        if self.online and was_online is not True:
+            # the gateway came back: make sure it gets our commands again
+            self._sent_at = -1e9
+            self._sent_enabled = None
+            self._sent_target = None
+        self._notify("status")
+
+    @callback
+    def _on_state(self, msg: ReceiveMessage) -> None:
+        if (data := self._json(msg)) is not None:
+            self._seen(msg)
+            self.state = data
+            self._notify("state")
+
+    @callback
+    def _on_settings(self, msg: ReceiveMessage) -> None:
+        if (data := self._json(msg)) is not None:
+            self._seen(msg)
+            self.settings = data
+            self._notify("settings")
+
+    @callback
+    def _on_sensor(self, msg: ReceiveMessage) -> None:
+        if (data := self._json(msg)) is None:
+            return
+        name = msg.topic.rsplit("/", 1)[-1]
+        self._seen(msg)
+        self.sensors[name] = data
+        self._notify("sensor")
+
+    # ------------------------------------------------------------ properties
+    @property
+    def has_data(self) -> bool:
+        return bool(self.state)
+
+    @property
+    def boiler_connected(self) -> bool:
+        return bool(_get(self.state, "slave", "connected"))
+
+    @property
+    def flame(self) -> Optional[bool]:
+        value = _get(self.state, "slave", "flame")
+        return None if value is None else bool(value)
+
+    @property
+    def heating_active(self) -> bool:
+        return bool(_get(self.state, "slave", "heating", "active"))
+
+    @property
+    def dhw_active(self) -> bool:
+        return bool(_get(self.state, "slave", "dhw", "active"))
+
+    @property
+    def fault(self) -> bool:
+        return bool(_get(self.state, "slave", "fault", "active"))
+
+    @property
+    def flow_temp(self) -> Optional[float]:
+        return _float(_get(self.state, "master", "heating", "currentTemp"))
+
+    @property
+    def return_temp(self) -> Optional[float]:
+        return _float(_get(self.state, "master", "heating", "returnTemp"))
+
+    @property
+    def setpoint_temp(self) -> Optional[float]:
+        return _float(_get(self.state, "master", "heating", "setpointTemp"))
+
+    @property
+    def outdoor_temp(self) -> Optional[float]:
+        return _float(_get(self.state, "master", "heating", "outdoorTemp"))
+
+    @property
+    def boiler_min_flow(self) -> Optional[float]:
+        """Minimum CH setpoint reported by the boiler (ID 49)."""
+        value = _float(_get(self.state, "slave", "heating", "minTemp"))
+        return value if value else None
+
+    @property
+    def boiler_max_flow(self) -> Optional[float]:
+        value = _float(_get(self.state, "slave", "heating", "maxTemp"))
+        return value if value else None
+
+    @property
+    def settings_min_flow(self) -> Optional[float]:
+        return _float(_get(self.settings, "heating", "minTemp"))
+
+    @property
+    def settings_max_flow(self) -> Optional[float]:
+        return _float(_get(self.settings, "heating", "maxTemp"))
+
+    @property
+    def boiler_power_min(self) -> Optional[float]:
+        value = _float(_get(self.state, "slave", "power", "min"))
+        return value if value else None
+
+    @property
+    def boiler_power_max(self) -> Optional[float]:
+        value = _float(_get(self.state, "slave", "power", "max"))
+        return value if value else None
+
+    @property
+    def modulation(self) -> Optional[float]:
+        data = self.sensors.get(self.modulation_sensor)
+        if not data:
+            return None
+        return _float(data.get("value"))
+
+    @property
+    def regulators_enabled(self) -> bool:
+        return bool(
+            _get(self.settings, "equitherm", "enabled")
+            or _get(self.settings, "pid", "enabled")
+            or _get(self.settings, "heating", "turbo")
+        )
+
+    # -------------------------------------------------------------- commands
+    async def async_publish_settings(self, data: dict[str, Any]) -> None:
+        payload = json.dumps(data, separators=(",", ":"))
+        _LOGGER.debug("OTGateway %s/settings/set <- %s", self.prefix, payload)
+        await mqtt.async_publish(self.hass, f"{self.prefix}/settings/set", payload, qos=1, retain=False)
+
+    async def async_take_control(self) -> None:
+        """Disable the gateway regulators so that the target is the flow setpoint."""
+        await self.async_publish_settings(
+            {"equitherm": {"enabled": False}, "pid": {"enabled": False}, "heating": {"turbo": False}}
+        )
+
+    def clamp_target(self, value: float) -> float:
+        """The gateway resets the target to 40 °C if it is outside its limits."""
+        low = self.settings_min_flow
+        high = self.settings_max_flow
+        if low is not None:
+            value = max(value, low)
+        if high is not None and (low is None or high > low):
+            value = min(value, high)
+        return value
+
+    async def async_apply(self, enabled: bool, target: float) -> bool:
+        """Send heating enable + flow target only when something changed.
+
+        Every accepted settings/set is written to the gateway flash, so the
+        caller already rate-limits the target and here duplicates are dropped.
+        If the gateway reports different values (changed from its web page or
+        after a reboot) they are re-sent at most every FEEDBACK_RESEND_S.
+        """
+        target = float(round(self.clamp_target(target)))
+        now = time.monotonic()
+        current_enabled = _get(self.settings, "heating", "enabled")
+        current_target = _float(_get(self.settings, "heating", "target"))
+
+        changed = enabled != self._sent_enabled or target != self._sent_target
+        drift = bool(self.settings) and (
+            (current_enabled is not None and bool(current_enabled) != enabled)
+            or (current_target is not None and abs(current_target - target) > 0.01)
+            or self.regulators_enabled
+        )
+        if not changed and not (drift and now - self._sent_at >= FEEDBACK_RESEND_S):
+            return False
+
+        payload: dict[str, Any] = {"heating": {"enabled": enabled, "target": target}}
+        if self.regulators_enabled:
+            payload["equitherm"] = {"enabled": False}
+            payload["pid"] = {"enabled": False}
+            payload["heating"]["turbo"] = False
+
+        self._sent_enabled = enabled
+        self._sent_target = target
+        self._sent_at = now
+        await self.async_publish_settings(payload)
+        return True

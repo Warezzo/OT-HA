@@ -1,0 +1,141 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OTGateway Smart Thermostat",
+        "description": "Connects to an OTGateway (Laxilef firmware) over MQTT. The gateway equitherm and PID will be disabled: this integration drives the flow setpoint.",
+        "data": {
+          "prefix": "OTGateway MQTT prefix",
+          "indoor_sensor": "Room temperature sensor",
+          "outdoor_sensor": "Outdoor temperature (sensor or weather)",
+          "emitter": "Heat emitters",
+          "design_outdoor_temp": "Design outdoor temperature",
+          "design_flow_temp": "Flow temperature at design conditions"
+        },
+        "data_description": {
+          "prefix": "The 'Prefix' field of the gateway MQTT page (default otgateway_<chipid>).",
+          "outdoor_sensor": "An outdoor sensor or the weather entity (e.g. weather.forecast_home).",
+          "design_outdoor_temp": "Coldest outdoor temperature the system is designed for (Rome ≈ 0 °C). Only the starting point: the curve is learned.",
+          "design_flow_temp": "Flow temperature needed to keep 20 °C at that outdoor temperature (radiators ≈ 55-60 °C)."
+        }
+      }
+    },
+    "error": {
+      "no_gateway": "No OTGateway data received on <prefix>/state. Check the prefix and that MQTT is enabled on the gateway."
+    },
+    "abort": {
+      "already_configured": "This gateway is already configured.",
+      "mqtt_required": "The MQTT integration must be set up first."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Controller settings",
+        "data": {
+          "outdoor_sensor": "Outdoor temperature (sensor or weather)",
+          "emitter": "Heat emitters",
+          "design_outdoor_temp": "Design outdoor temperature",
+          "design_flow_temp": "Flow temperature at design conditions",
+          "min_flow_temp": "Minimum flow setpoint (0 = from boiler)",
+          "max_flow_temp": "Maximum flow setpoint",
+          "low_load_enabled": "Low-load cycling",
+          "cycle_period_min": "Low-load cycle period",
+          "min_on_time_min": "Minimum burner on time",
+          "min_off_time_min": "Minimum pause",
+          "learning_enabled": "Self-tuning of the curve",
+          "kp": "Room correction gain (°C flow per °C room error)",
+          "integral_time_min": "Integral time",
+          "modulation_sensor": "Gateway modulation sensor name",
+          "boiler_min_kw": "Boiler minimum power",
+          "boiler_max_kw": "Boiler maximum heating power",
+          "preset_comfort": "Comfort temperature",
+          "preset_eco": "Eco temperature",
+          "preset_sleep": "Sleep temperature",
+          "preset_away": "Away temperature"
+        },
+        "data_description": {
+          "min_flow_temp": "Leave 0 to use the boiler minimum (e.g. 40 °C on Riello with P417 default).",
+          "modulation_sensor": "Last part of the topic <prefix>/sensors/<name>, e.g. modulation_level.",
+          "cycle_period_min": "Length of an on+off cycle when the house needs less than the boiler minimum power."
+        }
+      }
+    }
+  },
+  "selector": {
+    "emitter": {
+      "options": {
+        "radiators": "Radiators",
+        "underfloor": "Underfloor heating"
+      }
+    }
+  },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Manual",
+              "comfort": "Comfort",
+              "eco": "Eco",
+              "sleep": "Sleep",
+              "away": "Away"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "control_mode": {
+        "name": "Control mode",
+        "state": {
+          "off": "Off",
+          "modulating": "Modulating",
+          "low_load_on": "Low load – burner cycle on",
+          "low_load_off": "Low load – pause",
+          "satisfied": "Room satisfied",
+          "no_sensor": "No room sensor (curve only)"
+        }
+      },
+      "flow_setpoint": {
+        "name": "Flow setpoint sent"
+      },
+      "requested_flow": {
+        "name": "Requested flow temperature"
+      },
+      "curve_flow": {
+        "name": "Heating curve flow"
+      },
+      "duty": {
+        "name": "Duty cycle"
+      },
+      "integral": {
+        "name": "Integral correction"
+      },
+      "curve_gain": {
+        "name": "Learned curve gain"
+      },
+      "curve_offset": {
+        "name": "Learned curve offset"
+      },
+      "low_load_raise": {
+        "name": "Low-load flow raise"
+      },
+      "boiler_power": {
+        "name": "Estimated boiler power"
+      },
+      "starts_last_hour": {
+        "name": "Burner starts last hour"
+      },
+      "delta_t": {
+        "name": "Flow-return ΔT"
+      }
+    },
+    "button": {
+      "reset_learning": {
+        "name": "Reset learned curve"
+      }
+    }
+  }
+}

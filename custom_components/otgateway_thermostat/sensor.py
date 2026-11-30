@@ -1,0 +1,153 @@
+"""Diagnostic sensors of the controller."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+from typing import Any
+
+from homeassistant.components.sensor import (
+    SensorDeviceClass,
+    SensorEntity,
+    SensorEntityDescription,
+    SensorStateClass,
+)
+from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
+
+from . import OTGThermostatConfigEntry
+from .controller import ControlMode
+from .entity import OTGThermostatEntity
+from .thermostat import SmartThermostat
+
+
+@dataclass(frozen=True, kw_only=True)
+class OTGSensorDescription(SensorEntityDescription):
+    value_fn: Callable[[SmartThermostat], Any]
+
+
+def _out(attr: str, digits: int = 1) -> Callable[[SmartThermostat], Any]:
+    def fn(t: SmartThermostat) -> Any:
+        if t.output is None:
+            return None
+        value = getattr(t.output, attr)
+        return None if value is None else round(value, digits)
+
+    return fn
+
+
+SENSORS: tuple[OTGSensorDescription, ...] = (
+    OTGSensorDescription(
+        key="control_mode",
+        translation_key="control_mode",
+        device_class=SensorDeviceClass.ENUM,
+        options=[m.value for m in ControlMode],
+        value_fn=lambda t: t.mode.value if t.mode else None,
+    ),
+    OTGSensorDescription(
+        key="flow_setpoint",
+        translation_key="flow_setpoint",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_out("flow_setpoint", 0),
+    ),
+    OTGSensorDescription(
+        key="requested_flow",
+        translation_key="requested_flow",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=_out("requested_flow"),
+    ),
+    OTGSensorDescription(
+        key="curve_flow",
+        translation_key="curve_flow",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_out("curve_flow"),
+    ),
+    OTGSensorDescription(
+        key="duty",
+        translation_key="duty",
+        native_unit_of_measurement=PERCENTAGE,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: None if t.output is None or t.output.duty is None else round(t.output.duty * 100),
+    ),
+    OTGSensorDescription(
+        key="integral",
+        translation_key="integral",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=_out("i_term", 2),
+    ),
+    OTGSensorDescription(
+        key="curve_gain",
+        translation_key="curve_gain",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: round(t.controller.params.gain, 3),
+    ),
+    OTGSensorDescription(
+        key="curve_offset",
+        translation_key="curve_offset",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: round(t.controller.params.offset, 2),
+    ),
+    OTGSensorDescription(
+        key="low_load_raise",
+        translation_key="low_load_raise",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.controller.params.low_load_raise,
+    ),
+    OTGSensorDescription(
+        key="boiler_power",
+        translation_key="boiler_power",
+        device_class=SensorDeviceClass.POWER,
+        native_unit_of_measurement=UnitOfPower.KILO_WATT,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.power_kw,
+    ),
+    OTGSensorDescription(
+        key="starts_last_hour",
+        translation_key="starts_last_hour",
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.starts_last_hour,
+    ),
+    OTGSensorDescription(
+        key="delta_t",
+        translation_key="delta_t",
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.delta_t,
+    ),
+)
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: OTGThermostatConfigEntry,
+    async_add_entities: AddConfigEntryEntitiesCallback,
+) -> None:
+    thermostat = entry.runtime_data
+    async_add_entities(OTGSensor(thermostat, desc) for desc in SENSORS)
+
+
+class OTGSensor(OTGThermostatEntity, SensorEntity):
+    entity_description: OTGSensorDescription
+
+    def __init__(self, thermostat: SmartThermostat, description: OTGSensorDescription) -> None:
+        super().__init__(thermostat, description.key)
+        self.entity_description = description
+
+    @property
+    def native_value(self) -> Any:
+        return self.entity_description.value_fn(self.thermostat)

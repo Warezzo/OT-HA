@@ -1,0 +1,141 @@
+{
+  "config": {
+    "step": {
+      "user": {
+        "title": "OTGateway Smart Thermostat",
+        "description": "Si collega a OTGateway (firmware Laxilef) via MQTT. Curva e PID della scheda verranno disattivati: il setpoint di mandata lo gestisce questa integrazione.",
+        "data": {
+          "prefix": "Prefisso MQTT di OTGateway",
+          "indoor_sensor": "Sensore temperatura ambiente",
+          "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
+          "emitter": "Terminali di impianto",
+          "design_outdoor_temp": "Temperatura esterna di progetto",
+          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto"
+        },
+        "data_description": {
+          "prefix": "Il campo 'Prefisso' della pagina MQTT della scheda (di default otgateway_<chipid>).",
+          "outdoor_sensor": "Un sensore esterno oppure l'entità meteo (es. weather.forecast_home).",
+          "design_outdoor_temp": "Temperatura esterna più fredda di progetto (Roma ≈ 0 °C). È solo il punto di partenza: la curva viene appresa.",
+          "design_flow_temp": "Mandata necessaria per tenere 20 °C a quella temperatura esterna (radiatori ≈ 55-60 °C)."
+        }
+      }
+    },
+    "error": {
+      "no_gateway": "Nessun dato OTGateway ricevuto su <prefix>/state. Controlla il prefisso e che MQTT sia attivo sulla scheda."
+    },
+    "abort": {
+      "already_configured": "Questa scheda è già configurata.",
+      "mqtt_required": "Prima va configurata l'integrazione MQTT."
+    }
+  },
+  "options": {
+    "step": {
+      "init": {
+        "title": "Impostazioni del regolatore",
+        "data": {
+          "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
+          "emitter": "Terminali di impianto",
+          "design_outdoor_temp": "Temperatura esterna di progetto",
+          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto",
+          "min_flow_temp": "Mandata minima (0 = dalla caldaia)",
+          "max_flow_temp": "Mandata massima",
+          "low_load_enabled": "Cicli a basso carico",
+          "cycle_period_min": "Periodo ciclo a basso carico",
+          "min_on_time_min": "Tempo minimo di accensione",
+          "min_off_time_min": "Pausa minima",
+          "learning_enabled": "Autotaratura della curva",
+          "kp": "Guadagno correzione ambiente (°C mandata per °C di errore)",
+          "integral_time_min": "Tempo integrale",
+          "modulation_sensor": "Nome sensore modulazione della scheda",
+          "boiler_min_kw": "Potenza minima caldaia",
+          "boiler_max_kw": "Potenza massima caldaia in riscaldamento",
+          "preset_comfort": "Temperatura comfort",
+          "preset_eco": "Temperatura eco",
+          "preset_sleep": "Temperatura notte",
+          "preset_away": "Temperatura fuori casa"
+        },
+        "data_description": {
+          "min_flow_temp": "Lascia 0 per usare il minimo della caldaia (es. 40 °C su Riello con P417 di fabbrica).",
+          "modulation_sensor": "Ultima parte del topic <prefix>/sensors/<nome>, es. modulation_level.",
+          "cycle_period_min": "Durata di un ciclo acceso+pausa quando la casa chiede meno della potenza minima della caldaia."
+        }
+      }
+    }
+  },
+  "selector": {
+    "emitter": {
+      "options": {
+        "radiators": "Radiatori",
+        "underfloor": "Pavimento radiante"
+      }
+    }
+  },
+  "entity": {
+    "climate": {
+      "thermostat": {
+        "state_attributes": {
+          "preset_mode": {
+            "state": {
+              "none": "Manuale",
+              "comfort": "Comfort",
+              "eco": "Eco",
+              "sleep": "Notte",
+              "away": "Fuori casa"
+            }
+          }
+        }
+      }
+    },
+    "sensor": {
+      "control_mode": {
+        "name": "Modalità di controllo",
+        "state": {
+          "off": "Spento",
+          "modulating": "In modulazione",
+          "low_load_on": "Basso carico – ciclo acceso",
+          "low_load_off": "Basso carico – pausa",
+          "satisfied": "Ambiente in temperatura",
+          "no_sensor": "Senza sensore ambiente (solo curva)"
+        }
+      },
+      "flow_setpoint": {
+        "name": "Setpoint mandata inviato"
+      },
+      "requested_flow": {
+        "name": "Mandata richiesta"
+      },
+      "curve_flow": {
+        "name": "Mandata da curva"
+      },
+      "duty": {
+        "name": "Duty cycle"
+      },
+      "integral": {
+        "name": "Correzione integrale"
+      },
+      "curve_gain": {
+        "name": "Pendenza curva appresa"
+      },
+      "curve_offset": {
+        "name": "Offset curva appreso"
+      },
+      "low_load_raise": {
+        "name": "Rialzo mandata basso carico"
+      },
+      "boiler_power": {
+        "name": "Potenza caldaia stimata"
+      },
+      "starts_last_hour": {
+        "name": "Accensioni ultima ora"
+      },
+      "delta_t": {
+        "name": "ΔT mandata-ritorno"
+      }
+    },
+    "button": {
+      "reset_learning": {
+        "name": "Azzera curva appresa"
+      }
+    }
+  }
+}
