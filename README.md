@@ -195,7 +195,7 @@ Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 1
 | **Heat-up rate** (for pre-heat and arrival) | Every warm-up of at least 1 °C that reaches the target, per outdoor band (< 5, 5–12, ≥ 12 °C) | Usable after the first warm-up in a band, settled after **3–5** warm-ups |
 | **Minimum stable flow** (low load) | When the boiler stops by itself during a cycle (+1 °C), or after 6 clean cycles (−1 °C) | A few cycles |
 
-In the simulation, a design point wrong by 10–17 °C was corrected to within about 2 °C in 2 days. These figures come from the closed-loop simulation; a real house can be faster or slower.
+In the closed-loop simulation (seven house and boiler profiles, see `tests/simulation.py`), a design point 10 °C off is corrected to within 3 °C in 12 days with radiators and a boiler that modulates, and with underfloor heating. With thermostatic valves on the radiators, a very light (timber) house, or a curve set too high on a boiler with a high minimum power, the room is rarely stable enough and the curve hardly learns: set the design point carefully in those cases. A real house can be faster or slower.
 
 The **Curve learning** sensor shows the current state (*learning*, or what it is waiting for) and has the whole report as attributes. **Curve learning confidence** gives a 0–100 % summary:
 - 50 % from learned hours (full at 24 h);
@@ -289,10 +289,10 @@ Notes for other boilers are welcome as pull requests.
 ## Development
 
 ```bash
-pip install pytest-homeassistant-custom-component
-pytest                                     # unit + integration tests (mocked MQTT)
-python tests/simulation.py                 # house + radiators + boiler simulation
-python tests/simulation.py old_controller.py   # compare two controller versions with set-back
+pip install -r requirements_test.txt       # Python 3.14
+pytest                                     # unit, integration (mocked MQTT) and closed-loop tests
+python tests/simulation.py                 # every house/boiler profile, controller vs fixed flow
+python tests/simulation.py old_controller.py   # compare two controller versions on every profile
 ```
 
 The control logic (`controller.py`) and the planner (`planner.py`) have no Home Assistant dependency, so they can be tested and simulated on their own. CI runs hassfest and the tests on every push. See [CONTRIBUTING.md](CONTRIBUTING.md).

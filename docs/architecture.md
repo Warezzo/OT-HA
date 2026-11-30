@@ -15,7 +15,7 @@ custom_components/otgateway_thermostat/
 └── diagnostics.py    diagnostics download
 ```
 
-`planner.py` and `controller.py` are pure Python. Every behaviour below is covered by `tests/test_planner.py`, `tests/test_controller.py` and the closed-loop `tests/simulation.py`.
+`planner.py` and `controller.py` are pure Python. Every behaviour below is covered by `tests/test_planner.py`, `tests/test_controller.py` and the closed-loop `tests/test_closed_loop.py`, which runs `tests/simulation.py` on seven house and boiler profiles.
 
 ## Control step
 
@@ -163,7 +163,7 @@ Every accepted `settings/set` is written to the gateway flash, so:
 - duplicates are not sent;
 - values the gateway reports back differently are re-sent at most every 2 min.
 
-In simulation this gives 2–4 writes per hour.
+In the simulation, with a battery room sensor that reports in 0.2 °C steps, this gives from about 10 to 210 writes per day (0.5–9 per hour) depending on the house and the weather.
 
 ## Gateway (MQTT)
 

@@ -21,7 +21,7 @@ python tests/simulation.py
 ```
 
 - `controller.py` and `planner.py` must stay free of Home Assistant imports, so they can be unit tested and simulated.
-- Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`. `tests/test_closed_loop.py` runs a few scenarios of the same simulation with pass/fail limits.
+- Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`. `tests/test_closed_loop.py` runs the same simulation on every house and boiler profile with pass/fail limits. Profiles describe kinds of installations, not one house: add a profile when a new kind of system misbehaves, do not tune the existing ones to make a test pass. Known controller limits are strict `xfail`s in `KNOWN_LIMITS` and `_LEARNING_LIMITS`: remove the marker when a change fixes one.
 - When Home Assistant releases a new version, bump `requirements_test.txt`. Raise `requirements_test_min.txt` together with `hacs.json` and the README requirements.
 - Keep writes to the gateway rare: every accepted `settings/set` is a flash write.
 - User-facing strings go in `strings.json`, `translations/en.json` and `translations/it.json`. Do not use angle brackets (hassfest rejects them).

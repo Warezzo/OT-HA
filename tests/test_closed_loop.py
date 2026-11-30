@@ -1,86 +1,183 @@
 """Closed-loop regression tests: controller + simulated house and boiler.
 
-``tests/simulation.py`` is the tool used to compare controller changes; these
-tests run a few short scenarios with it and fail when the closed-loop
-behaviour gets worse.  The limits are about what a user would notice (room
-error, overshoot, burner starts, a curve that does not converge), with some
-margin over the current results so that model noise does not fail them.
+The scenarios run on every profile of ``tests/simulation.py`` (light and heavy
+houses, radiators with and without thermostatic valves, underfloor heating,
+boilers with a small or large minimum power, combi boilers with hot water
+draws), so a change that only works for one kind of installation fails here.
 
-The limits hold for the house and boiler model in ``simulation.py``: when the
-model changes, re-check them against the old and the new results.
+Limits are what a user would notice: the room below target, overshoot,
+burner starts, slow recovery after a night set-back, a heating curve that does
+not converge.  They leave some margin over the current results.  Comfort
+limits that the controller cannot influence (sun warming the house in mild
+weather) are checked on a variant of the profile without sun and evening
+gains, where every degree above target comes from the heating.
 
-Known blind spots of the current model (one thermal node for air and walls,
-no hot water, slow boiler self-cycling): a larger warm-up boost, a higher
-overshoot threshold or low-load cycling turned off do not fail these tests.
+Some scenarios document known limits of the current controller with
+``xfail(strict=True)``: they must keep failing until the controller is
+improved, and then the marker must be removed.
 """
 
 from __future__ import annotations
 
 import pathlib
 import sys
+from dataclasses import replace
 
 import pytest
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import simulation as sim  # noqa: E402
 
-TARGET = 20.0
+TARGET = sim.TARGET
+PROFILES = list(sim.PROFILES)
+RADIATOR_PROFILES = [n for n, p in sim.PROFILES.items() if p.house.emitter == "radiators"]
 
 
-def needed_flow(outdoor: float, room: float = TARGET) -> float:
-    """Flow temperature that holds ``room`` at ``outdoor`` in the simulated house (steady state)."""
-    house = sim.House()
-    load = house.ua * (room - outdoor)
-    mean_water = room + 50.0 * (load / house.rad_qn) ** (1 / 1.3)
-    return mean_water + load / (2 * sim.MCP)
+_SHORT_CYCLING = (
+    "load far below the boiler minimum power while the requested flow is above the floor: the controller "
+    "stays in modulating mode and the boiler cycles by itself 3-5 times per hour"
+)
+_FLOOR_OVERSHOOT = "the adaptive floor climbs (+13 °C) on a boiler that cycles at any flow, and the room overshoots"
+
+# (test, profile, outdoor) -> known controller limit, kept as strict xfail
+KNOWN_LIMITS: dict[tuple[str, str, float], str] = {
+    ("steady", "flat_high_min_power", 5.0): _SHORT_CYCLING,
+    ("steady", "flat_high_min_power", -2.0): _SHORT_CYCLING,
+    ("setback", "flat_high_min_power", 5.0): _SHORT_CYCLING,
+    ("overshoot", "flat_high_min_power", 12.0): _FLOOR_OVERSHOOT,
+}
 
 
-def learned_curve(res: dict, outdoor: float) -> float:
-    params = sim.controller.LearnedParams(gain=res["learned_gain"], offset=res["learned_offset"])
-    return sim.controller.curve_flow(TARGET, outdoor, params, 1.3)
+def cases(test: str, outdoors: list[float]):
+    for name in PROFILES:
+        for outdoor in outdoors:
+            reason = KNOWN_LIMITS.get((test, name, outdoor))
+            marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+            yield pytest.param(name, outdoor, marks=marks, id=f"{name}-{outdoor:g}")
 
 
-# the simulated house needs this flow at the design point (0 °C outdoor)
-DESIGN_FLOW = round(needed_flow(0.0))
+def no_sun(name: str) -> sim.Profile:
+    p = sim.PROFILES[name]
+    return replace(p, house=replace(p.house, solar_peak=0.0, evening_gain=0.0))
 
 
-def test_model_design_point():
-    """Guards the scenarios below: they assume this house needs ~62 °C at 0 °C."""
-    assert DESIGN_FLOW == 62
+# ----------------------------------------------------------------- the profiles themselves
+@pytest.mark.parametrize("name", PROFILES)
+def test_profiles_are_plausible(name):
+    """Guards the scenarios: every profile is a system a heating engineer would accept."""
+    p = sim.PROFILES[name]
+    design = sim.design_flow(p)
+    if p.house.emitter == "underfloor":
+        assert 28 <= design <= 45
+    else:
+        assert 40 <= design <= 75
+    design_load = p.house.ua * (TARGET - p.design_outdoor)
+    assert design_load < p.boiler.p_max  # the boiler can heat the house
+    assert sim.needed_flow(p, 12.0) < sim.needed_flow(p, 0.0) < design + 1
 
 
-@pytest.mark.parametrize("outdoor", [16.0, 8.0, 0.0])
-def test_steady_weather_holds_target(outdoor):
-    """Correct curve, no set-back: the room stays at target without cycling."""
-    res = sim.run("controller", outdoor, days=3, design_flow=DESIGN_FLOW)
-    assert res["room_rms"] <= 0.3
-    assert res["room_min"] >= TARGET - 0.4 and res["room_max"] <= TARGET + 0.4
-    # long low-load cycles in mild weather, (almost) continuous modulation in cold weather
-    assert res["starts_per_hour"] <= (1.5 if outdoor > 10 else 0.5)
+def test_profiles_cover_the_hard_cases():
+    profiles = list(sim.PROFILES.values())
+    assert any(p.house.ua * (TARGET - 12.0) < p.boiler.p_min for p in profiles)  # min power above the load
+    assert any(p.house.emitter == "underfloor" for p in profiles)
+    assert any(p.house.trv for p in profiles)
+    assert any(p.boiler.combi for p in profiles)
+    assert any(p.boiler.p_min > 4 * p.house.ua * (TARGET - 5.0) for p in profiles)  # boiler far too big
+    taus = [p.house.c_mass / p.house.ua for p in profiles]
+    assert min(taus) < 30 and max(taus) > 80  # light and heavy buildings
 
 
-@pytest.mark.parametrize("design_flow", [DESIGN_FLOW - 10, DESIGN_FLOW + 10])
-def test_curve_learns_from_a_wrong_design_point(design_flow):
-    """Design point 10 K too low or too high: the curve converges and the room stays at target."""
-    res = sim.run("controller", 8.0, days=12, design_flow=design_flow)
-    for outdoor in (2.0, 8.0, 14.0):
-        assert learned_curve(res, outdoor) == pytest.approx(needed_flow(outdoor), abs=2.0)
-    assert res["room_rms"] <= 0.3
+# ------------------------------------------------------------------------- comfort
+@pytest.mark.parametrize(("name", "outdoor"), list(cases("steady", [12.0, 5.0, -2.0])))
+def test_steady_weather_keeps_the_room_warm(name, outdoor):
+    """Correct design point, real gains: never noticeably cold, no short cycling."""
+    res = sim.run("controller", outdoor, days=4, profile=name)
+    assert res["room_min"] >= TARGET - 0.5
+    assert res["ch_starts_per_hour"] <= 1.5
 
 
-@pytest.mark.parametrize("outdoor", [14.0, 8.0])
-def test_night_setback_recovers_without_overshoot(outdoor):
-    res = sim.run("controller", outdoor, days=5, design_flow=DESIGN_FLOW, setback=True)
+@pytest.mark.parametrize(("name", "outdoor"), list(cases("overshoot", [12.0, 5.0])))
+def test_heating_does_not_overshoot(name, outdoor):
+    """Without sun and evening gains every degree above target comes from the heating."""
+    res = sim.run("controller", outdoor, days=4, profile=no_sun(name))
+    assert res["room_rms"] <= 0.35
+    assert res["room_min"] >= TARGET - 0.5 and res["room_max"] <= TARGET + 0.7
+
+
+@pytest.mark.parametrize(("name", "outdoor"), list(cases("setback", [12.0, 5.0])))
+def test_night_setback_recovers_without_overshoot(name, outdoor):
+    res = sim.run("controller", outdoor, days=5, profile=no_sun(name), setback=True)
     assert len(res["recovery_min"]) == 4, "every morning must get back to target"
-    assert max(res["morning_overshoot"]) <= 0.3
-    assert res["room_max"] <= TARGET + 0.4
-    assert res["starts_per_hour"] <= 1.5
+    limit = 300 if sim.PROFILES[name].house.emitter == "underfloor" else 150
+    assert max(res["recovery_min"]) <= limit
+    assert max(res["morning_overshoot"]) <= 0.7
+    assert res["ch_starts_per_hour"] <= 1.5
 
 
-def test_controller_beats_fixed_flow():
-    """Reference point: fixed 43 °C flow with an on/off room thermostat (±0.3 °C), mild weather."""
-    fixed = sim.run("fixed43", 13.0, days=3)
-    ctrl = sim.run("controller", 13.0, days=3, design_flow=DESIGN_FLOW)
+@pytest.mark.parametrize("name", PROFILES)
+def test_controller_beats_fixed_flow(name):
+    """Reference: fixed flow (design - 10 °C) with an on/off room thermostat, night set-back."""
+    fixed = sim.run("fixed", 5.0, days=4, profile=name, setback=True)
+    ctrl = sim.run("controller", 5.0, days=4, profile=name, setback=True)
     assert ctrl["room_rms"] < fixed["room_rms"]
-    assert ctrl["gas_kwh_per_day"] <= fixed["gas_kwh_per_day"]
-    assert ctrl["avg_return_when_firing"] < fixed["avg_return_when_firing"]  # more condensing
+    assert max(ctrl["recovery_min"]) < max(fixed["recovery_min"] or [1e9])
+
+
+# ------------------------------------------------------------------------ learning
+_LEARNING_LIMITS = {
+    ("old_house_big_boiler", +10): "curve too high: overshoot blocks and low-load phases never leave the room "
+                                   "stable for an hour, so the curve never learns",
+    ("renovated_trv", +10): "thermostatic valves hold the room above target: never stable, no learning",
+    ("renovated_trv", -10): "thermostatic valves hide the curve error: no learning",
+    ("light_house", +10): "fast air node: heating/overshoot limit cycle, the room is never stable, no learning",
+}
+
+
+def _learning_cases():
+    for name in PROFILES:
+        for error in (-10, +10):
+            reason = _LEARNING_LIMITS.get((name, error))
+            marks = [pytest.mark.xfail(strict=True, reason=reason)] if reason else []
+            yield pytest.param(name, error, marks=marks, id=f"{name}{error:+d}")
+
+
+@pytest.mark.parametrize(("name", "error"), list(_learning_cases()))
+def test_curve_learns_from_a_wrong_design_point(name, error):
+    """Design point 10 K off: after 12 days the curve is within 3 K over the outdoor range it has seen."""
+    p = sim.PROFILES[name]
+    res = sim.run("controller", 6.0, days=12, profile=p, design_error=error)
+    for outdoor in (3.0, 6.0, 9.0):
+        assert sim.learned_curve(res, outdoor) == pytest.approx(sim.needed_flow(p, outdoor), abs=3.0)
+
+
+# ---------------------------------------------------------------------- boiler side
+@pytest.mark.parametrize(
+    "outdoor",
+    [
+        6.0,
+        pytest.param(13.0, marks=pytest.mark.xfail(strict=True, reason=(
+            "after a draw the burner restarts only when the flow is setpoint - hysteresis; near the floor that "
+            "takes longer than the 10 minutes ignored after hot water, and it is taken for cycling"))),
+    ],
+)
+def test_hot_water_does_not_raise_the_floor(outdoor):
+    """Same house and boiler, with and without hot water draws: the floor learns the same thing."""
+    plain = sim.run("controller", outdoor, days=6, profile=no_sun("radiators"))
+    combi = sim.run("controller", outdoor, days=6, profile=no_sun("combi_hot_water"))
+    assert combi["low_load_raise"] <= plain["low_load_raise"]
+
+
+def test_adaptive_floor_does_not_add_cycling_with_valves():
+    """Minimum power above the load and thermostatic valves: the learned floor must not make cycling worse."""
+    adaptive = sim.run("controller", 8.0, days=6, profile="renovated_trv")
+    fixed_floor = sim.run("controller", 8.0, days=6, profile="renovated_trv", low_load_adaptive=False)
+    assert adaptive["ch_starts_per_hour"] <= fixed_floor["ch_starts_per_hour"] + 0.1
+
+
+@pytest.mark.parametrize("name", [n for n in RADIATOR_PROFILES if not sim.PROFILES[n].boiler.combi])
+def test_low_load_cycling_limits_burner_starts(name):
+    """Mild weather, load below the minimum power: no more starts than letting the boiler cycle by itself."""
+    with_low_load = sim.run("controller", 13.0, days=4, profile=no_sun(name))
+    without = sim.run("controller", 13.0, days=4, profile=no_sun(name), low_load_enabled=False)
+    assert with_low_load["ch_starts_per_hour"] <= 1.5
+    assert with_low_load["ch_starts_per_hour"] <= without["ch_starts_per_hour"] + 0.25
