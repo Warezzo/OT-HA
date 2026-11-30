@@ -179,8 +179,9 @@ In simulation this gives 2–4 writes per hour.
 - the learned curve with its statistics;
 - the low-load raise;
 - the integral;
-- the heat-up model.
+- the heat-up model;
+- since when the house has been empty (presence), so a restart or reload does not start the away delay over.
 
-It is saved at most every 10 minutes and on shutdown, included in backups, and deleted when the integration is removed.
+It is saved at most every 10 minutes, on shutdown and before every backup (`backup.py`, Home Assistant's pre-backup hook), included in backups, and deleted when the integration is removed. A stored empty-since time is used only if the house is still empty at the first presence reading after start.
 
 The climate entity restores the mode, the manual target and an active override.

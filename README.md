@@ -203,10 +203,11 @@ The **Curve learning** sensor shows the current state (*learning*, or what it is
 - 20 % from how small the residual correction is.
 
 **Storage**
-- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral and the heat-up rates. It is written at most every 10 minutes and at shutdown, and it is included in Home Assistant backups.
+- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral, the heat-up rates and since when the house has been empty. It is written at most every 10 minutes, at shutdown and right before every Home Assistant backup, so backups always contain the latest values.
 - **Thermostat state:** mode, manual target and any active override are restored from the climate entity state.
 - **Settings:** in the config entry (`/config/.storage/core.config_entries`).
 - **Removal:** removing the integration deletes the learned data.
+- **Updates:** Home Assistant loads an integration's code only when it starts, so a new version needs a restart (there is no supported way around it). Changing the options does not: the integration reloads on its own. During a restart the gateway keeps heating on the curve and nothing learned is lost.
 
 ## Modes and priorities
 

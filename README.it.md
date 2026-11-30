@@ -108,10 +108,11 @@ Le descrizioni complete con tutti i valori predefiniti sono nel [README in ingle
 Il sensore **Apprendimento curva** mostra lo stato attuale e ha tutto il riepilogo negli attributi. **Affidabilità curva appresa** riassume in percentuale: 50 % ore apprese, 30 % ampiezza delle temperature esterne viste, 20 % correzione residua.
 
 **Dove sono i dati**
-- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale e velocità di riscaldamento. Viene scritto al massimo ogni 10 minuti e allo spegnimento, ed è incluso nei backup di Home Assistant.
+- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale, velocità di riscaldamento e da quando la casa è vuota. Viene scritto al massimo ogni 10 minuti, allo spegnimento e subito prima di ogni backup di Home Assistant, così il backup contiene sempre i valori più recenti.
 - **Stato del termostato:** modalità, target manuale ed eventuale modifica temporanea vengono ripristinati dallo stato dell'entità climate.
 - **Impostazioni:** nella voce di configurazione dell'integrazione.
 - **Rimozione:** rimuovendo l'integrazione vengono cancellati anche i dati appresi.
+- **Aggiornamenti:** Home Assistant carica il codice di un'integrazione solo all'avvio, quindi una nuova versione richiede un riavvio (non esiste un modo supportato per evitarlo). Cambiare le opzioni invece no: l'integrazione si ricarica da sola. Durante il riavvio il gateway continua a scaldare sulla curva e nulla di appreso va perso.
 
 ## Modalità e priorità
 

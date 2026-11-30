@@ -215,6 +215,8 @@ class SmartThermostat:
         self._warm_up = WarmUpTracker()
         self._persons: dict[str, PersonTracker] = {e: PersonTracker() for e in self.person_entities}
         self._empty_since: Optional[datetime] = None
+        # "house empty since" from before a restart, used once presence is known again
+        self._restored_empty_since: Optional[datetime] = None
         self.presence: PresenceSnapshot = PresenceSnapshot(anyone_home=None)
         self.decision: Optional[Decision] = None
 
@@ -269,6 +271,10 @@ class SmartThermostat:
             self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
             if isinstance(stored.get("boiler_min_flow"), (int, float)):
                 self._boiler_min_seen = float(stored["boiler_min_flow"])
+            if isinstance(stored.get("empty_since"), str) and self._persons:
+                empty_since = dt_util.parse_datetime(stored["empty_since"])
+                if empty_since is not None and empty_since.tzinfo is not None:
+                    self._restored_empty_since = min(empty_since, dt_util.utcnow())
             self._saved = self._snapshot()
 
         await self.hub.async_start()
@@ -412,9 +418,12 @@ class SmartThermostat:
         anyone = True if any(states) else (False if states and all(s is False for s in states) else None)
         if anyone is False:
             if self._empty_since is None:
-                self._empty_since = dt_util.utcnow()
+                # still empty after a restart or reload: keep counting from when it emptied
+                self._empty_since = self._restored_empty_since or dt_util.utcnow()
         else:
             self._empty_since = None
+        if anyone is not None:
+            self._restored_empty_since = None
         self.presence = presence_snapshot(self._persons, self._empty_since, self.plan_cfg)
 
     @callback
@@ -604,12 +613,18 @@ class SmartThermostat:
         self._notify()
 
     def _snapshot(self) -> dict[str, Any]:
+        empty_since = self._empty_since or self._restored_empty_since
         return {
             "params": asdict(self.controller.params),
             "integral": round(self.controller.state.integral, 1),
             "heat_up": self.heat_model.as_dict(),
             "boiler_min_flow": self._boiler_min_seen,
+            "empty_since": empty_since.isoformat() if empty_since else None,
         }
+
+    async def async_flush(self) -> None:
+        """Write the learned data now (before a backup)."""
+        await self._async_save(force=True)
 
     async def _async_save(self, force: bool = False) -> None:
         data = self._snapshot()
