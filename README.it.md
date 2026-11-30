@@ -30,7 +30,7 @@ Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 | Riscaldamento rapido | Fino a +20 °C sulla curva quando la stanza è lontana dal target; la spinta cala mentre la differenza prevista si chiude, senza superare il target | spinta = 0 |
 | Protezione dalla sovratemperatura | Ferma il riscaldamento a target + 0,4 °C, oppure quando si prevede di arrivarci | — |
 | Cicli a basso carico | Sotto la mandata minima della caldaia fa cicli lunghi a tempo, con il duty calcolato dalla legge di emissione dei radiatori, invece di lasciare che la caldaia si accenda e spenga da sola | ✓ |
-| Mandata minima adattiva | Alza di 1 °C la mandata dei cicli se la caldaia si spegne da sola durante un ciclo, e la riabbassa dopo diversi cicli puliti | — |
+| Bassa potenza adattiva | Impara dalla fiamma. Se la caldaia continua a spegnersi da sola mentre modula (potenza minima sopra il carico), passa ai cicli di bassa potenza con una sola accensione per ciclo, avviata quando la stanza lo chiede. La mandata dei cicli segue la durata dei cicli e il picco della stanza | — |
 | Tempi minimi di accensione e pausa | Configurabili. Ogni fase parte quando la caldaia commuta davvero | ✓ (valori) |
 | Scritture limitate sulla flash | Setpoint intero e filtrato contro il rumore del sensore; cambia al massimo ogni 5 minuti (subito solo dopo un cambio di target) e i duplicati non vengono inviati | — |
 

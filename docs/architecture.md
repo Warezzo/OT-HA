@@ -139,21 +139,36 @@ Each learning step moves the fraction μ = 0.002 of the integral into the curve.
 
 The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is the option if set, otherwise OpenTherm ID 49, whatever its value (it may be below 40 °C). While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
 
-- **requested ≥ floor + 2 °C**: modulating. The setpoint is the requested flow, clamped between the floor and the maximum.
-- **requested < floor**: low load, with time-proportional cycles at the floor:
+Low load is used below the **threshold** = minimum + max(`low_load_threshold`, `low_load_raise`), and left at threshold + 2 °C.
 
-  ```
-  duty    = ((requested − room) / (floor − room))^n      radiator emission ∝ ΔT^n
-  on      = max(min_on, duty · period)
-  off     = clamp(on · (1 − duty) / duty, min_off, max_off)
-  ```
+- **requested ≥ threshold + 2 °C**: modulating. The setpoint is the requested flow, clamped between the floor and the maximum.
+- **requested < threshold**: low load, in one of two ways.
 
-  Phase timers start when the boiler actually switches, so minimum times never shorten a phase.
+**Classic** (`low_load_threshold` = 0): time-proportional cycles at the floor.
 
-Adaptive floor:
-- if the flame goes out by itself while heating is requested at the floor, the floor rises by 1 °C (immediately when modulating, at the end of the phase in low load);
-- after 6 clean low-load phases it is lowered by 1 °C;
-- flame stops in the 10 minutes after hot water are ignored (the burner waits for the hot primary circuit to cool down).
+```
+duty    = ((requested − room) / (floor − room))^n      radiator emission ∝ ΔT^n
+on      = max(min_on, duty · period)
+off     = on · (1 − duty) / duty                       if below min_off: off = min_off, on stretched to keep the duty
+```
+
+Phase timers start when the boiler actually switches, so minimum times never shorten a phase. If the burner stops by itself during the on phase, that run was the on phase: heating is switched off and the off phase is planned from the actual run.
+
+**Burner-limited** (`low_load_threshold` > 0, the boiler has been seen cycling by itself while modulating):
+
+```
+run flow = max(floor, requested + 2) + low_load_run_overshoot      latched for the run
+```
+
+Each on phase is one burner run: it ends when the burner stops by itself (or after a cycle period). The water then keeps heating the house far longer than the duty model expects, so the next run starts when the room asks for it: room ≤ target and predicted error > 0.05 °C, or room more than 0.15 °C below target, after at least `min_off`, never during hot water, and anyway after `max_off`.
+
+The overshoot block (room ≥ target + 0.4, or predicted) does not leave low load: it is part of the off phase.
+
+Adaptation, learned from the flame:
+- **threshold**: three stops of the burner in 60 minutes while modulating raise it to just above the current request (cap 30 °C). A stop counts only if the flow was at the setpoint (minus 1 °C) when it stopped, outside a warm-up boost, more than 3 minutes after a target change and without a boiler fault. It is lowered by 1 °C after 6 hours of modulating near it without stops, or after 6 clean low-load phases;
+- **run flow**: the cycles that end with the burner stopping (or a block) are judged three at a time. A mean room peak above target + 0.3 °C lowers it, a mean cycle shorter than the cycle period (45 min) raises it, longer than two periods lowers it. In burner-limited mode the run overshoot moves in proportion (cap 20 °C); in classic mode the floor moves by 1 °C (cap 15 °C);
+- **clean phases**: an on phase with at least 5 minutes of flame and no stop. After 6 in a row the threshold (if any), otherwise the floor, is lowered by 1 °C;
+- flame stops during hot water, and in the 10 minutes after it, are ignored (the burner waits for the hot primary circuit to cool down); a stop counts only after the burner has relit for heating.
 
 ### Writes to the gateway
 
@@ -179,7 +194,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 
 `.storage/otgateway_thermostat.ENTRY_ID` holds:
 - the learned curve with its statistics;
-- the low-load raise;
+- the low-load floor raise, threshold and run overshoot;
 - the integral;
 - the heat-up model;
 - since when the house has been empty (presence), so a restart or reload does not start the away delay over.

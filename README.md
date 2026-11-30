@@ -48,7 +48,7 @@ Each feature has its own on/off switch, and every value can be changed.
 | Smooth warm-up | Up to +20 °C above the curve when the room is far below target, tapering as the predicted gap closes, with no overshoot | max boost = 0 |
 | Overshoot protection | Stops heating at target + 0.4 °C, or when the room is predicted to get there | — |
 | Low-load cycling | Below the boiler minimum flow it runs long time-proportional cycles (duty from the radiator heat-emission law) instead of letting the boiler short-cycle | ✓ |
-| Adaptive minimum flow | Raises the low-load flow by 1 °C when the boiler stops by itself during a cycle, and lowers it again after clean cycles | — |
+| Adaptive low load | Learns from the flame. If the boiler keeps stopping by itself while modulating (minimum power above the load), low load takes over with one burner run per cycle, started when the room asks. The run flow follows the cycle length and the room peak | — |
 | Minimum on/off times | Configurable. Every phase starts when the boiler actually switches | ✓ (values) |
 | Flash-friendly writes | Integer setpoint, filtered against sensor noise, at most one change every 5 min (immediate only after a target change), no duplicates | — |
 

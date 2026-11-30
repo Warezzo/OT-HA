@@ -65,7 +65,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
         {
             "control_mode", "requested_flow", "warm_up_boost", "flow_setpoint", "duty", "room_trend", "room_predicted",
             "outdoor_temperature", "heat_up_rate", "curve_gain", "curve_offset", "low_load_raise",
-            "arrival_eta_min", "preheat_start",
+            "low_load_threshold", "arrival_eta_min", "preheat_start",
         }
     )
 
@@ -160,6 +160,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
             "curve_gain": round(p.gain, 3),
             "curve_offset": round(p.offset, 2),
             "low_load_raise": p.low_load_raise,
+            "low_load_threshold": p.low_load_threshold,
         }
 
     async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:

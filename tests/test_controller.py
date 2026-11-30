@@ -373,20 +373,56 @@ def test_nearly_full_duty_runs_whole_periods():
     assert ctrl.state.phase_on  # no off phase in between
 
 
-def test_floor_raised_while_modulating_at_the_floor():
-    """Requested just above the floor (no low load), boiler stops by itself: raise now, not at phase end."""
-    ctrl = make(min_on_time_min=0, min_off_time_min=0)
+def _modulate_with_stops(ctrl, stops, flow_at_stop=None, every_s=900.0, room=20.0, **kw):
+    """Modulating near the floor; the burner stops by itself ``stops`` times, ``every_s`` apart."""
     t = 0.0
-    out = None
-    for _ in range(6):
-        out = ctrl.step(inp(t, room=20.0, outdoor=10.2, flame=True))
-        t += 30
-    assert out.mode == c.ControlMode.MODULATING and out.flow_setpoint == 40.0
-    out = ctrl.step(inp(t, room=20.0, outdoor=10.2, flame=False))
-    assert ctrl.params.low_load_raise == 1.0
-    out = ctrl.step(inp(t + 30, room=20.0, outdoor=10.2, flame=False))
-    assert out.floor_flow == 41.0
-    assert out.mode in (c.ControlMode.LOW_LOAD_ON, c.ControlMode.LOW_LOAD_OFF)  # now below the floor
+    out = ctrl.step(inp(t, room=room, outdoor=6.0, flame=True, flow_temp=45.0, **kw))
+    for _ in range(stops):
+        for _ in range(int(every_s / 30) - 2):
+            t += 30
+            burning = out.flow_setpoint if flow_at_stop is None else flow_at_stop
+            out = ctrl.step(inp(t, room=room, outdoor=6.0, flame=True, flow_temp=burning, **kw))
+        flow = out.flow_setpoint + 4 if flow_at_stop is None else flow_at_stop
+        for _ in range(2):
+            t += 30
+            out = ctrl.step(inp(t, room=room, outdoor=6.0, flame=False, flow_temp=flow, **kw))
+    return out, t
+
+
+def test_boiler_cycling_while_modulating_raises_the_threshold():
+    """Three hot stops in an hour while modulating: minimum power above the load, low load from now on."""
+    ctrl = make(min_flow_temp=40.0, learning_enabled=False)
+    out, _ = _modulate_with_stops(ctrl, 3, min_flow=40)
+    assert ctrl.params.low_load_threshold >= out.requested_flow - 40.0
+    assert ctrl.params.low_load_raise == 0.0  # the classic floor is a different thing
+    assert out.mode in (c.ControlMode.LOW_LOAD_ON, c.ControlMode.LOW_LOAD_OFF)
+
+
+def test_two_stops_in_an_hour_are_tolerated():
+    ctrl = make(learning_enabled=False)
+    _modulate_with_stops(ctrl, 2, min_flow=40)
+    assert ctrl.params.low_load_threshold == 0.0
+
+
+@pytest.mark.parametrize(
+    "kw",
+    [
+        {"flow_at_stop": 30.0},  # never reached the setpoint: lockout or flame failure, not cycling
+        {"fault": True},
+    ],
+    ids=["cold-stop", "fault"],
+)
+def test_stops_that_are_not_cycling_do_not_raise_the_threshold(kw):
+    ctrl = make(learning_enabled=False)
+    _modulate_with_stops(ctrl, 4, min_flow=40, **kw)
+    assert ctrl.params.low_load_threshold == 0.0
+
+
+def test_stops_during_a_warm_up_do_not_raise_the_threshold():
+    ctrl = make(learning_enabled=False)
+    out, _ = _modulate_with_stops(ctrl, 4, min_flow=40, room=19.0)
+    assert out.boost > 0
+    assert ctrl.params.low_load_threshold == 0.0
 
 
 def test_no_outdoor_sensor_uses_mild_default_and_does_not_learn():
@@ -404,6 +440,7 @@ def test_long_wait_after_hot_water_is_not_cycling():
     """Near the floor the burner can wait well over 10 minutes after hot water before relighting."""
     ctrl = make()
     out, t = _run_to_low_load_on(ctrl, 0.0)
+    planned_end = t + out.phase_remaining_s
     for _ in range(4):  # burner running in the on phase
         t += 30
         out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
@@ -413,12 +450,13 @@ def test_long_wait_after_hot_water_is_not_cycling():
     while out.mode == c.ControlMode.LOW_LOAD_ON:  # burner never relights in this on phase
         t += 30
         out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
-    assert ctrl.params.low_load_raise == 0.0
+    assert t >= planned_end  # the on phase ran to its end: no stop was seen
+    assert not ctrl.state.burn_cycle
 
 
-def test_real_cycle_after_hot_water_still_raises():
+def test_real_cycle_after_hot_water_is_still_seen():
     """After hot water the burner relights for heating and then stops by itself: that is cycling."""
-    ctrl = make()
+    ctrl = make(cycle_period_min=90, min_on_time_min=45)
     out, t = _run_to_low_load_on(ctrl, 0.0)
     for _ in range(6):  # hot water at the start of the on phase
         t += 30
@@ -429,10 +467,11 @@ def test_real_cycle_after_hot_water_still_raises():
     for _ in range(4):  # relit for heating
         t += 30
         out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
-    while out.mode == c.ControlMode.LOW_LOAD_ON:  # then stops by itself
-        t += 30
-        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
-    assert ctrl.params.low_load_raise == 1.0
+    assert out.mode == c.ControlMode.LOW_LOAD_ON
+    t += 30
+    out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))  # then stops by itself
+    assert not out.heating_enabled  # that run was the on phase
+    assert ctrl.state.burn_cycle
 
 
 @pytest.mark.parametrize("duty", [0.15, 0.3, 0.5, 0.7, 0.8, 0.85, 0.9, 0.95])
@@ -460,3 +499,200 @@ def test_entering_low_load_while_burning_keeps_the_on_phase():
     assert out.mode == c.ControlMode.LOW_LOAD_ON
     assert out.phase_remaining_s == pytest.approx(switched_on + ctrl.state.phase_planned - t)
     assert ctrl.state.phase_planned >= 12 * 60
+
+
+# ---- burner-limited low load (minimum power above the load)
+
+
+def _burner_limited(**kw):
+    ctrl = make(learning_enabled=False, min_on_time_min=12, min_off_time_min=10, max_off_time_min=90, **kw)
+    ctrl.params.low_load_threshold = 15.0  # boiler seen cycling by itself up to 55 °C
+    return ctrl
+
+
+def _one_run(ctrl, t, room=19.9, **kw):
+    """Step until heating is on, burn for 4 minutes, then the burner stops by itself."""
+    out = ctrl.step(inp(t, room=room, outdoor=8.0, flame=False, **kw))
+    while not out.heating_enabled:
+        t += 30
+        out = ctrl.step(inp(t, room=room, outdoor=8.0, flame=False, **kw))
+    for _ in range(8):
+        t += 30
+        out = ctrl.step(inp(t, room=room, outdoor=8.0, flame=True, flow_temp=out.flow_setpoint, **kw))
+    t += 30
+    out = ctrl.step(inp(t, room=room, outdoor=8.0, flame=False, flow_temp=out.flow_setpoint + 4, **kw))
+    return out, t
+
+
+def test_burner_limited_run_goes_above_the_request():
+    ctrl = _burner_limited()
+    ctrl.params.low_load_run_overshoot = 6.0
+    out = ctrl.step(inp(0.0, room=19.9, outdoor=8.0, flame=False))
+    assert out.mode == c.ControlMode.LOW_LOAD_ON
+    assert out.requested_flow < out.threshold_flow == 55.0
+    assert out.flow_setpoint == round(out.requested_flow + ctrl.cfg.low_load_hysteresis + 6.0)
+
+
+def test_burner_limited_next_run_waits_for_the_room():
+    """After a run the water keeps heating: no new run while the room is above target, whatever the duty."""
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0)
+    assert not out.heating_enabled  # the run was the on phase
+    stop = t
+    while t < stop + 60 * 60:
+        t += 30
+        out = ctrl.step(inp(t, room=20.1, outdoor=8.0, flame=False))
+        assert not out.heating_enabled
+    t += 30
+    out = ctrl.step(inp(t, room=19.8, outdoor=8.0, flame=False))  # now the room asks
+    assert out.heating_enabled
+
+
+def test_burner_limited_respects_the_minimum_off_time():
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0)
+    stop = t
+    while t < stop + 9 * 60:
+        t += 30
+        out = ctrl.step(inp(t, room=19.5, outdoor=8.0, flame=False))
+        assert not out.heating_enabled
+    while t < stop + 11 * 60:
+        t += 30
+        out = ctrl.step(inp(t, room=19.5, outdoor=8.0, flame=False))
+    assert out.heating_enabled
+
+
+def test_burner_limited_no_run_during_hot_water():
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0)
+    stop = t
+    while t < stop + 30 * 60:
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=8.0, flame=True, dhw_active=True))
+        assert not out.heating_enabled
+
+
+def test_burner_limited_runs_after_max_off_even_if_the_sensor_is_silent():
+    """A slow or coarse sensor may keep showing target: start anyway after max_off_time."""
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0, room=20.0)
+    stop = t
+    while not out.heating_enabled:
+        t += 30
+        out = ctrl.step(inp(t, room=20.0, outdoor=8.0, flame=False))
+        assert t <= stop + 91 * 60
+    assert t >= stop + 90 * 60
+
+
+def test_overshoot_block_keeps_low_load_and_counts_the_room_peak():
+    ctrl = _burner_limited()
+    out, t = _one_run(ctrl, 0.0)
+    for _ in range(20):
+        t += 30
+        ctrl.step(inp(t, room=20.6, outdoor=8.0, flame=False))
+    assert ctrl.state.blocked and ctrl.state.low_load
+    assert ctrl.state.cycle_peak == 20.6
+
+
+def _adapt(ctrl, cycle_min, peak, n=3):
+    for _ in range(n):
+        ctrl._adapt_cycles(cycle_min * 60, peak)
+
+
+def test_short_cycles_raise_the_run_overshoot_in_proportion():
+    ctrl = _burner_limited()
+    _adapt(ctrl, 20, 0.1)  # starts every 20 minutes, room peak small
+    first = ctrl.params.low_load_run_overshoot
+    assert first >= 1.0
+    _adapt(ctrl, 20, 0.1)
+    assert ctrl.params.low_load_run_overshoot > first
+    assert ctrl.params.low_load_raise == 0.0
+
+
+def test_room_peak_lowers_the_run_overshoot():
+    ctrl = _burner_limited()
+    ctrl.params.low_load_run_overshoot = 12.0
+    _adapt(ctrl, 20, 0.6)  # short cycles, but each run warms the room too much
+    assert ctrl.params.low_load_run_overshoot < 12.0
+
+
+def test_run_overshoot_is_capped():
+    ctrl = _burner_limited()
+    for _ in range(20):
+        _adapt(ctrl, 10, 0.0)
+    assert ctrl.params.low_load_run_overshoot == ctrl.cfg.low_load_max_run_overshoot
+
+
+def test_classic_floor_moves_by_one_degree():
+    ctrl = make()
+    _adapt(ctrl, 20, 0.1)
+    assert ctrl.params.low_load_raise == 1.0
+    _adapt(ctrl, 20, 0.6)
+    assert ctrl.params.low_load_raise == 0.0
+    assert ctrl.params.low_load_run_overshoot == 0.0
+
+
+def test_cycles_of_the_other_mode_are_not_mixed():
+    ctrl = make()
+    _adapt(ctrl, 20, 0.1, n=2)
+    ctrl.params.low_load_threshold = 10.0
+    _adapt(ctrl, 20, 0.1, n=1)  # third cycle, but the first in burner-limited mode
+    assert ctrl.params.low_load_raise == 0.0 and ctrl.params.low_load_run_overshoot == 0.0
+
+
+def test_classic_self_stop_ends_the_on_phase():
+    """The boiler stops by itself at the floor: keeping heating on would only restart it after anti-cycling."""
+    ctrl = make(cycle_period_min=45, min_on_time_min=12)
+    out, t = _run_to_low_load_on(ctrl, 0.0)
+    for _ in range(8):
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    t += 30
+    out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    assert not out.heating_enabled
+    assert out.mode == c.ControlMode.LOW_LOAD_OFF
+    assert out.phase_remaining_s >= ctrl.cfg.min_off_time_min * 60 - 1
+
+
+def test_short_flame_is_not_a_clean_phase():
+    """A phase ended right after entry (flame seen 1 minute) must not count towards lowering."""
+    ctrl = make()
+    ctrl.params.low_load_raise = 3.0
+    ctrl.state.clean_phases = ctrl.cfg.low_load_clean_phases_to_lower - 1
+    ctrl.state.phase_flame_seen = True
+    ctrl.state.phase_flame_s = 60.0
+    ctrl._finish_on_phase()
+    assert ctrl.params.low_load_raise == 3.0
+    ctrl.state.phase_flame_s = 6 * 60.0
+    ctrl._finish_on_phase()
+    assert ctrl.params.low_load_raise == 2.0
+
+
+def test_clean_phases_lower_the_threshold_first():
+    ctrl = _burner_limited()
+    ctrl.params.low_load_raise = 3.0
+    ctrl.state.clean_phases = ctrl.cfg.low_load_clean_phases_to_lower - 1
+    ctrl.state.phase_flame_s = 6 * 60.0
+    ctrl._finish_on_phase()
+    assert ctrl.params.low_load_threshold == 14.0 and ctrl.params.low_load_raise == 3.0
+
+
+def test_threshold_lowered_after_hours_of_quiet_modulation():
+    ctrl = make(learning_enabled=False, low_load_threshold_lower_h=1.0)
+    ctrl.params.low_load_threshold = 2.0
+    t = 0.0
+    for _ in range(int(1.1 * 3600 / 30)):
+        out = ctrl.step(inp(t, room=20.0, outdoor=8.0, flame=True, flow_temp=44.0))
+        t += 30
+    assert out.mode in (c.ControlMode.MODULATING, c.ControlMode.WARM_UP)
+    assert ctrl.params.low_load_threshold == 1.0
+
+
+def test_reset_learning_keeps_the_boiler_properties():
+    ctrl = make()
+    ctrl.params.low_load_raise, ctrl.params.low_load_threshold, ctrl.params.low_load_run_overshoot = 2.0, 9.0, 5.0
+    ctrl.params.gain = 9.0
+    ctrl.reset_learning()
+    p = ctrl.params
+    assert (p.low_load_raise, p.low_load_threshold, p.low_load_run_overshoot) == (2.0, 9.0, 5.0)
+    assert p.gain == c.initial_gain(ctrl.cfg)

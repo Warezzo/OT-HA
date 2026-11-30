@@ -33,18 +33,14 @@ PROFILES = list(sim.PROFILES)
 RADIATOR_PROFILES = [n for n, p in sim.PROFILES.items() if p.house.emitter == "radiators"]
 
 
-_SHORT_CYCLING = (
-    "load far below the boiler minimum power while the requested flow is above the floor: the controller "
-    "stays in modulating mode and the boiler cycles by itself 3-5 times per hour"
+_BURNER_LIMITED = (
+    "7 kW minimum with ~30 l of water: one burner run stores ~0.6 kWh, so at -2 °C fewer than ~1.7 starts "
+    "per hour need runs hot enough to warm the room more than the 0.3 °C peak the controller allows"
 )
-_FLOOR_OVERSHOOT = "the adaptive floor climbs (+13 °C) on a boiler that cycles at any flow, and the room overshoots"
 
 # (test, profile, outdoor) -> known controller limit, kept as strict xfail
 KNOWN_LIMITS: dict[tuple[str, str, float], str] = {
-    ("steady", "flat_high_min_power", 5.0): _SHORT_CYCLING,
-    ("steady", "flat_high_min_power", -2.0): _SHORT_CYCLING,
-    ("setback", "flat_high_min_power", 5.0): _SHORT_CYCLING,
-    ("overshoot", "flat_high_min_power", 12.0): _FLOOR_OVERSHOOT,
+    ("steady", "flat_high_min_power", -2.0): _BURNER_LIMITED,
 }
 
 
@@ -130,6 +126,10 @@ _LEARNING_LIMITS = {
     ("renovated_trv", +10): "thermostatic valves hold the room above target: never stable, no learning",
     ("renovated_trv", -10): "thermostatic valves hide the curve error: no learning",
     ("light_house", +10): "fast air node: heating/overshoot limit cycle, the room is never stable, no learning",
+    ("flat_high_min_power", -10): "burner-limited low load: runs start when the room asks, so the room is never "
+                                  "stable and the curve error cannot be seen from it",
+    ("flat_high_min_power", +10): "burner-limited low load: runs start when the room asks, so the room is never "
+                                  "stable and the curve error cannot be seen from it",
 }
 
 
@@ -151,20 +151,13 @@ def test_curve_learns_from_a_wrong_design_point(name, error):
 
 
 # ---------------------------------------------------------------------- boiler side
-@pytest.mark.parametrize(
-    "outdoor",
-    [
-        6.0,
-        pytest.param(13.0, marks=pytest.mark.xfail(strict=True, reason=(
-            "a draw cools the room, low load is left, and modulating at the floor the burner stops by itself "
-            "(minimum power above the load): the modulating raise path then ratchets the floor"))),
-    ],
-)
+@pytest.mark.parametrize("outdoor", [6.0, 13.0])
 def test_hot_water_does_not_raise_the_floor(outdoor):
-    """Same house and boiler, with and without hot water draws: the floor learns the same thing."""
+    """Same house and boiler, with and without hot water draws: low load learns the same thing."""
     plain = sim.run("controller", outdoor, days=6, profile=no_sun("radiators"))
     combi = sim.run("controller", outdoor, days=6, profile=no_sun("combi_hot_water"))
     assert combi["low_load_raise"] <= plain["low_load_raise"]
+    assert combi["low_load_threshold"] <= plain["low_load_threshold"]
 
 
 def test_adaptive_floor_does_not_add_cycling_with_valves():
@@ -181,3 +174,31 @@ def test_low_load_cycling_limits_burner_starts(name):
     without = sim.run("controller", 13.0, days=4, profile=no_sun(name), low_load_enabled=False)
     assert with_low_load["ch_starts_per_hour"] <= 1.5
     assert with_low_load["ch_starts_per_hour"] <= without["ch_starts_per_hour"] + 0.25
+
+
+# --------------------------------------------------------------- burner-limited boiler
+def test_burner_limited_boiler_is_detected_only_where_it_cycles():
+    """The threshold rises on the boiler that cycles by itself while modulating, and only there."""
+    for name in PROFILES:
+        res = sim.run("controller", 5.0, days=4, profile=name)
+        if name == "flat_high_min_power":
+            assert res["low_load_threshold"] > 0
+        else:
+            assert res["low_load_threshold"] == 0, name
+
+
+@pytest.mark.parametrize(("delta", "max_s"), [(0.3, 1800), (0.5, 3600)], ids=["coarse", "slow"])
+def test_burner_limited_with_a_coarse_or_slow_room_sensor(delta, max_s):
+    """Runs start when the room asks: a sensor that reports late must not leave the room cold."""
+    res = sim.run("controller", 5.0, days=4, profile="flat_high_min_power",
+                  sensor=sim.RoomSensor(report_delta=delta, report_max_s=max_s))
+    assert res["room_min"] >= TARGET - 0.5 and res["room_max"] <= TARGET + 1.0
+    assert res["ch_starts_per_hour"] <= 2.5  # 3.5 with the controller before burner-limited low load
+
+
+def test_burner_limited_with_a_low_boiler_minimum():
+    """Boiler minimum (ID 49) at 20 °C: the threshold climbs further, the behaviour is the same."""
+    p = sim.PROFILES["flat_high_min_power"]
+    res = sim.run("controller", 5.0, days=4, profile=replace(p, boiler=replace(p.boiler, min_flow=20.0)))
+    assert res["room_min"] >= TARGET - 0.5
+    assert res["ch_starts_per_hour"] <= 1.5

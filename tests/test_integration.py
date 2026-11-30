@@ -512,6 +512,24 @@ async def test_learned_data_restored_and_clamped(hass: HomeAssistant, mqtt_mock,
     assert t._boiler_min_seen == 38.0
 
 
+async def test_store_from_0_5_loads_in_classic_low_load(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
+    """0.5.x stored one low-load raise of up to 20 °C and no threshold: classic low load, raise clamped."""
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=PREFIX)
+    hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {
+        "version": 1, "minor_version": 1, "key": f"{DOMAIN}.{entry.entry_id}",
+        "data": {"params": {"gain": 3.0, "offset": 0.0, "samples": 5, "low_load_raise": 20.0,
+                            "learned_seconds": 0.0, "outdoor_min": None, "outdoor_max": None,
+                            "last_learned": None}},
+    }
+    hass.states.async_set("sensor.room", "20", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    p = entry.runtime_data.controller.params
+    assert p.low_load_raise == entry.runtime_data.cfg.low_load_max_raise
+    assert p.low_load_threshold == 0.0 and p.low_load_run_overshoot == 0.0  # not burner-limited
+
+
 async def test_unknown_stored_format_is_ignored(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
     entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=PREFIX)
     hass_storage[f"{DOMAIN}.{entry.entry_id}"] = {

@@ -2,6 +2,16 @@
 
 ## Unreleased
 
+### Added
+- **Boilers whose minimum power is far above the load.** Such a boiler cycles by itself even while modulating above its minimum flow (in the simulation, 3–5 starts per hour). When it stops by itself three times in an hour while modulating, stopping hot (flow at the setpoint, not a lockout), outside a warm-up and without a fault, the controller raises the **low-load threshold** just above the current request, so low load takes over. In this *burner-limited* low load each on phase is one burner run, hotter than the request, and the next run starts when the room asks for it (at or below target and falling), not on a timer, because the hot water keeps heating the house long after the burner stops. The run overshoot follows the cycles: higher while starts are closer than the cycle period, lower when a run warms the room more than 0.3 °C. In the simulation this takes the 7 kW, 30-litre case at 5 °C from 3.6 to about 1.4 starts per hour with the room within ±0.5 °C. The threshold comes down after 6 hours of modulating near it without stops, or after 6 clean low-load phases.
+- `low_load_threshold` and `low_load_run_overshoot` in the learning report and the diagnostics; `low_load_threshold` as a climate attribute.
+
+### Changed
+- **The adaptive floor no longer ratchets.** It used to rise by 1 °C at every stop of the burner, also while modulating; on a boiler that cycles at any flow it climbed to +13 °C and overheated the room. It now follows the length of the cycles that end with the burner stopping and the room peak they cause, and is capped at 15 °C. Stores from 0.5.x keep their floor (clamped) and start without a threshold.
+- **A stop of the burner ends the low-load on phase.** Keeping heating enabled only restarted the burner after its anti-cycling time. The off phase is planned from the actual run.
+- **The overshoot block keeps low load.** The block is now part of the off phase instead of resetting the cycle.
+- An on phase counts as clean (towards lowering the floor) only with at least 5 minutes of flame without a stop.
+
 ### Fixed
 - **Low-load duty saturated around 80 %.** When the off phase was stretched to the minimum off time, the on phase was not stretched with it, so just below the floor the delivered heat was up to ~15 % short of what was planned (0.95 asked, 0.81 delivered). The on phase is now lengthened in proportion, and above about two cycle periods the boiler simply stays on.
 - **Entering low load with the burner on forced an off phase.** The running burner is now the on phase, counted from when heating was switched on.
@@ -9,7 +19,8 @@
 
 ### Tests
 - **New simulation model, not tied to one installation.** `tests/simulation.py` now has a two-node house (air and walls), internal and solar gains, radiators with optional thermostatic valves or underfloor heating, a boiler with PI modulation, minimum power, hysteresis, anti-cycle, post-circulation and hot water draws for combi boilers, and a room sensor that reports in steps. Seven profiles cover light and heavy houses, low and high minimum power, small and large water volumes. The closed-loop tests run on all of them; known controller limits found this way are strict `xfail`s.
-- Known controller limits found with the new profiles, kept as strict `xfail` until fixed: the curve does not learn when the room is never stable (thermostatic valves, a light house, or a curve set too high on a boiler with a high minimum); a boiler whose minimum power is far above the load cycles 3–5 times per hour while the requested flow is above the floor; after a hot water draw near the floor the burner waits longer than the 10 minutes ignored and the floor is raised.
+- Known controller limits found with the new profiles, kept as strict `xfail` until fixed: the curve does not learn when the room is never stable (thermostatic valves, a light house, a curve set too high on a boiler with a high minimum, or burner-limited low load); at -2 °C the 7 kW, 30-litre case still needs about 1.7 starts per hour, because fewer starts would need runs that warm the room more than 0.3 °C.
+- Burner-limited low load is tested with a coarse and a slow room sensor and with a boiler minimum of 20 °C, and the threshold must rise only on the profile that really cycles.
 
 ## 0.5.3 – Warm-up learning, boiler minimum, outdoor sensor
 
