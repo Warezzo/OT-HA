@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **Minimum Home Assistant is 2025.3.** The integration uses `AddConfigEntryEntitiesCallback`, which 2025.2 does not have, so it never loaded there although `hacs.json` said 2025.2.0. Now tested in CI on the minimum and on the newest release.
+
+### Tests
+- CI runs the tests on Home Assistant 2025.3.0 (Python 3.13) and 2026.10.4 (Python 3.14), pinned in `requirements_test_min.txt` / `requirements_test.txt`, plus a weekly run on whatever Home Assistant is newest. Coverage must stay at or above 90 %.
+- Closed-loop regression tests (`tests/test_closed_loop.py`) run the simulation with limits on room error, overshoot, burner starts and curve convergence.
+- Gateway feedback in the integration tests is now sent the way a broker does (not retained): before, Home Assistant dropped it and `test_no_duplicate_writes` passed without the gateway confirmation ever reaching the hub.
+- New tests for the fallback when Home Assistant stops or the integration is unloaded, commands re-sent when the gateway comes back online, rate-limited correction of settings changed on the gateway, presets, a silent room sensor, burner start counting, gateway power limits, restoring learned data, and controller branches that had no test.
+
 ## 0.5.1 – Pre-heat and adaptive floor fixes
 
 ### Fixed

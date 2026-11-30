@@ -59,9 +59,11 @@ def test_mild_weather_goes_low_load_with_min_times():
     ctrl = make(min_on_time_min=12, min_off_time_min=10)
     t = 0.0
     states = []
+    setpoints = set()
     for _ in range(int(4 * 3600 / 30)):
         out = ctrl.step(inp(t, room=20.0, outdoor=15.0))
         states.append((t, out.heating_enabled, out.mode))
+        setpoints.add(out.flow_setpoint)
         t += 30
     assert all(m in (c.ControlMode.LOW_LOAD_ON, c.ControlMode.LOW_LOAD_OFF) for _, _, m in states[2:])
     # measure on/off run lengths
@@ -76,7 +78,7 @@ def test_mild_weather_goes_low_load_with_min_times():
             assert length >= 12 * 60 - 1
         else:
             assert length >= 10 * 60 - 1
-    assert all(out_sp == 40 for out_sp in [ctrl.state.sent_setpoint])
+    assert setpoints == {40.0}  # low load always runs at the boiler minimum
 
 
 def test_overshoot_blocks_heating():
@@ -129,6 +131,23 @@ def test_floor_raises_when_boiler_cycles_by_itself():
             flame = False
         t += 30
     assert ctrl.params.low_load_raise >= 1.0
+    # the raised floor is what the on phases now ask for
+    assert ctrl.state.sent_setpoint == 40.0 + ctrl.params.low_load_raise
+
+
+def test_floor_stays_when_boiler_holds_the_flame():
+    """Same cycles, but the burner stays lit for the whole on phase: nothing to learn."""
+    ctrl = make(min_on_time_min=1, min_off_time_min=1, cycle_period_min=10)
+    t = 0.0
+    flame = False
+    on_steps = 0
+    for _ in range(int(3 * 3600 / 30)):
+        out = ctrl.step(inp(t, room=20.0, outdoor=15.0, flame=flame))
+        flame = out.heating_enabled
+        on_steps += out.heating_enabled
+        t += 30
+    assert on_steps > 0
+    assert ctrl.params.low_load_raise == 0.0
 
 
 def test_no_room_sensor_uses_curve():
@@ -326,3 +345,56 @@ def test_hot_water_does_not_raise_the_floor():
         out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
     assert ctrl.params.low_load_raise == 0.0
 
+
+
+# ---- branches found uncovered by the test-environment audit
+
+
+def test_zero_duty_never_fires_and_rechecks_every_5_minutes():
+    """Outdoor at the target temperature: the curve asks for room temperature, so no heat at all."""
+    ctrl = make()
+    t = 0.0
+    for _ in range(int(2 * 3600 / 30)):
+        out = ctrl.step(inp(t, room=20.0, outdoor=20.0))
+        assert not out.heating_enabled
+        t += 30
+    assert out.mode == c.ControlMode.LOW_LOAD_OFF
+    assert out.duty == 0.0
+    assert 0 < out.phase_remaining_s <= 5 * 60
+
+
+def test_nearly_full_duty_runs_whole_periods():
+    ctrl = make(cycle_period_min=45)
+    ctrl.state.phase_on = False
+    ctrl._next_phase(0.99, now=0.0)
+    assert ctrl.state.phase_on
+    assert ctrl.state.phase_planned == 45 * 60
+    ctrl._next_phase(0.99, now=45 * 60)
+    assert ctrl.state.phase_on  # no off phase in between
+
+
+def test_floor_raised_while_modulating_at_the_floor():
+    """Requested just above the floor (no low load), boiler stops by itself: raise now, not at phase end."""
+    ctrl = make(min_on_time_min=0, min_off_time_min=0)
+    t = 0.0
+    out = None
+    for _ in range(6):
+        out = ctrl.step(inp(t, room=20.0, outdoor=10.2, flame=True))
+        t += 30
+    assert out.mode == c.ControlMode.MODULATING and out.flow_setpoint == 40.0
+    out = ctrl.step(inp(t, room=20.0, outdoor=10.2, flame=False))
+    assert ctrl.params.low_load_raise == 1.0
+    out = ctrl.step(inp(t + 30, room=20.0, outdoor=10.2, flame=False))
+    assert out.floor_flow == 41.0
+    assert out.mode in (c.ControlMode.LOW_LOAD_ON, c.ControlMode.LOW_LOAD_OFF)  # now below the floor
+
+
+def test_no_outdoor_sensor_uses_mild_default_and_does_not_learn():
+    ctrl = make(learning_settle_min=0, learning_after_target_change_min=0)
+    out = None
+    for i in range(10):
+        out = ctrl.step(inp(i * 30.0, room=20.0, outdoor=None))
+    expected = c.curve_flow(20.0, ctrl.cfg.design_outdoor_temp + 10.0, ctrl.params, 1.3)
+    assert out.curve_flow == pytest.approx(expected)
+    assert ctrl.state.learning == c.LearningState.NO_OUTDOOR
+    assert ctrl.params.samples == 0

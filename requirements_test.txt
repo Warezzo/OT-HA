@@ -1,0 +1,3 @@
+# Test dependencies for the newest Home Assistant release this repository is tested against
+# (Python 3.14). Bump together with the "latest" job in .github/workflows/validate.yml.
+pytest-homeassistant-custom-component==0.13.375  # Home Assistant 2026.10.4

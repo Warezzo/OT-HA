@@ -95,7 +95,7 @@ The detailed algorithms are in [docs/architecture.md](docs/architecture.md).
 
 ## Requirements
 
-- Home Assistant **2025.2** or newer, with the **MQTT** integration set up.
+- Home Assistant **2025.3** or newer, with the **MQTT** integration set up.
 - **OTGateway** (Laxilef firmware) with MQTT enabled on the same broker.
 - A room temperature sensor and an outdoor temperature (a sensor, or a `weather.*` entity).
 - Optional: a **Schedule** helper, and `person.*` entities. Arrival pre-heat needs GPS coordinates, for example from the Companion app.

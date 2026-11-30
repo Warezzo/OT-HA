@@ -52,7 +52,7 @@ Il funzionamento interno è descritto in [docs/architecture.md](docs/architectur
 
 ## Requisiti
 
-- Home Assistant **2025.2** o successivo, con l'integrazione **MQTT** configurata.
+- Home Assistant **2025.3** o successivo, con l'integrazione **MQTT** configurata.
 - **OTGateway** (firmware Laxilef) con MQTT attivo sullo stesso broker.
 - Un sensore della temperatura ambiente e una temperatura esterna (sensore oppure entità `weather.*`).
 - Facoltativi: un helper **Pianificazione** ed entità `person.*`. Per l'arrivo servono le coordinate GPS, ad esempio dall'app Companion.
