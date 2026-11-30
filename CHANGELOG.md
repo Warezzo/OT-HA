@@ -1,15 +1,24 @@
 # Changelog
 
-## Unreleased
+## 0.5.3 – Warm-up learning, boiler minimum, outdoor sensor
+
+### Fixed
+- **Low-load off phases cut warm-up episodes.** The heat-up tracker was given the burner command, so the off phase of a low-load cycle ended the episode and the optimum start lost or shortened its measurement. It now gets the room's heat demand (`ControlOutput.heat_demand`): the off phases are part of the warm-up.
+- **The boiler minimum could not go below 40 °C.** With the minimum flow option at 0 (read from the boiler) the 40 °C fallback was still applied as a lower bound, so a boiler reporting 30 °C (ID 49) was held at 40 °C. The boiler value now replaces the fallback; a minimum set in the options is still respected.
+- **A lost outdoor sensor was used forever.** When the outdoor entity became unavailable the last value was kept and the curve went on learning on it. The outdoor temperature is now unknown when the entity is unavailable or silent for 3 hours: the curve keeps the last known value, learning pauses (`no_outdoor`).
 
 ### Changed
 - **Minimum Home Assistant is 2025.3.** The integration uses `AddConfigEntryEntitiesCallback`, which 2025.2 does not have, so it never loaded there although `hacs.json` said 2025.2.0. Now tested in CI on the minimum and on the newest release.
 
 ### Tests
 - CI runs the tests on Home Assistant 2025.3.0 (Python 3.13) and 2026.10.4 (Python 3.14), pinned in `requirements_test_min.txt` / `requirements_test.txt`, plus a weekly run on whatever Home Assistant is newest. Coverage must stay at or above 90 %.
+- `tests/test_review_regressions.py`: warm-up with 12/10 min low-load cycles, ID 49 below 40 °C, outdoor sensor unavailable or silent, and when learning pauses and resumes for a sudden 8 °C change (pauses ≈ 2.9 h, learns again ≈ 4 h after), a gradual 5 °C change over 6 h (no pause) and over 2 h (≈ 1 h pause).
 - Closed-loop regression tests (`tests/test_closed_loop.py`) run the simulation with limits on room error, overshoot, burner starts and curve convergence.
 - Gateway feedback in the integration tests is now sent the way a broker does (not retained): before, Home Assistant dropped it and `test_no_duplicate_writes` passed without the gateway confirmation ever reaching the hub.
 - New tests for the fallback when Home Assistant stops or the integration is unloaded, commands re-sent when the gateway comes back online, rate-limited correction of settings changed on the gateway, presets, a silent room sensor, burner start counting, gateway power limits, restoring learned data, and controller branches that had no test.
+
+### Docs
+- The README no longer states a version number: it pointed at 0.4.0.
 
 ## 0.5.2 – Backups and restarts
 

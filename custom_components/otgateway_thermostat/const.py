@@ -105,6 +105,8 @@ PERSON_STALE_S: Final = 3600
 STORE_SAVE_INTERVAL_S: Final = 600
 # a room sensor silent for longer is ignored (most battery sensors report at least hourly)
 ROOM_SENSOR_STALE_S: Final = 90 * 60
+# an outdoor source silent for longer is ignored: no learning on a frozen value
+OUTDOOR_SENSOR_STALE_S: Final = 3 * 3600
 # minimum flow used until the boiler reports its own (OpenTherm ID 49)
 FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120

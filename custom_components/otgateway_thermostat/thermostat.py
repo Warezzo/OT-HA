@@ -77,6 +77,7 @@ from .const import (
     EMITTER_EXPONENT,
     EMITTER_UNDERFLOOR,
     FALLBACK_MIN_FLOW,
+    OUTDOOR_SENSOR_STALE_S,
     PERSON_STALE_S,
     ROOM_SENSOR_STALE_S,
     STORE_SAVE_INTERVAL_S,
@@ -317,7 +318,9 @@ class SmartThermostat:
         if not self.hub.has_data or self.hvac_mode == HVAC_OFF:
             return
         target = self.target if self.target is not None else self.manual_target
-        outdoor = self.outdoor_temp if self.outdoor_temp is not None else self.cfg.design_outdoor_temp + 10
+        outdoor = self.outdoor_temp if self.outdoor_temp is not None else self.controller.state.last_outdoor
+        if outdoor is None:
+            outdoor = self.cfg.design_outdoor_temp + 10
         value = curve_flow(target, outdoor, self.controller.params, self.cfg.emitter_exponent)
         low, high = self._flow_limits()
         try:
@@ -365,9 +368,9 @@ class SmartThermostat:
     @callback
     def _read_sensors(self) -> None:
         self.room_temp = self._state_float(self.hass, self.indoor_entity, ROOM_SENSOR_STALE_S)
-        outdoor = self._state_float(self.hass, self.outdoor_entity)
-        if outdoor is not None:
-            self.outdoor_temp = outdoor
+        # None when unavailable or silent: the controller keeps the curve on the
+        # last known value but stops learning (state no_outdoor)
+        self.outdoor_temp = self._state_float(self.hass, self.outdoor_entity, OUTDOOR_SENSOR_STALE_S)
 
     def _schedule_state(self) -> ScheduleState:
         if not self.schedule_entity:
@@ -599,8 +602,9 @@ class SmartThermostat:
                 max_flow_temp=high,
             )
         )
+        # heat demand, not the burner command: a low-load off phase does not end a warm-up
         episode = self._warm_up.update(
-            now_mono, self.room_temp, target, self.outdoor_temp, self.output.heating_enabled
+            now_mono, self.room_temp, target, self.outdoor_temp, self.output.heat_demand
         )
         if episode is not None:
             rate, outdoor = episode

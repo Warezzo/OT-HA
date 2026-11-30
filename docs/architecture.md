@@ -50,7 +50,7 @@ Once started, pre-heat holds until `next_event`. Recomputing the start from the 
 `next_event` is the `next_event` attribute of the Schedule helper.
 
 The **heat-up rate** is learned from real episodes. Once a band has a value, episodes below half or above twice that value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up).
-- an episode starts when the target is at least 1 °C above the room and heating is on;
+- an episode starts when the target is at least 1 °C above the room and the room asks for heat (the off phases of low-load cycling count as asking);
 - it ends at target − 0.2 °C, and its average °C/h is stored;
 - the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
 - unknown bands fall back to the mean of the known ones, then to the configured default.
@@ -108,7 +108,9 @@ Overshoot block: when room ≥ target + 0.4, or room ≥ target and predicted �
 
 ### Self-tuning
 
-Learning pauses while the actual outdoor temperature differs by more than 3 °C from its 3-hour attenuated value (6 h for underfloor). This avoids learning during weather transients, when the building is not in equilibrium with the outdoor temperature.
+Learning pauses while the actual outdoor temperature differs by more than 3 °C from its 3-hour attenuated value (6 h for underfloor). This avoids learning during weather transients, when the building is not in equilibrium with the outdoor temperature. A sudden 8 °C change pauses it for about 2.9 h (then 1 h to settle); a 5 °C change spread over 6 h does not pause it.
+
+An outdoor entity that is unavailable or silent for 3 hours counts as unknown: the curve keeps the last known value and learning pauses (`no_outdoor`).
 
 When the room has been stable for 60 min (|error| < 0.3 °C and |trend| < 0.15 °C/h) and the target has not changed for 4 h:
 
@@ -135,7 +137,7 @@ Each learning step moves the fraction μ = 0.002 of the integral into the curve.
 
 ### Modulating or low load
 
-The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is OpenTherm ID 49, or the option if set. While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
+The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is the option if set, otherwise OpenTherm ID 49, whatever its value (it may be below 40 °C). While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
 
 - **requested ≥ floor + 2 °C**: modulating. The setpoint is the requested flow, clamped between the floor and the maximum.
 - **requested < floor**: low load, with time-proportional cycles at the floor:

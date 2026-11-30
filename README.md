@@ -16,7 +16,7 @@ OTGateway stays the OpenTherm transport. Everything else runs in Home Assistant 
 
 Each feature has its own on/off switch, and every value can be changed.
 
-> **Status:** 0.4.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
+> **Status:** see the [changelog](CHANGELOG.md) for the current version. Used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
 
 ---
 

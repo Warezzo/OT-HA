@@ -16,7 +16,7 @@ OTGateway resta il trasporto OpenTherm. Tutto il resto gira in Home Assistant e 
 
 Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 
-> **Stato:** versione 0.4.0, in uso su una Riello Residence HM 25 KIS. Simulata e coperta da test (vedi [Sviluppo](#sviluppo)). Sono benvenuti riscontri da altre caldaie.
+> **Stato:** la versione attuale è nel [changelog](CHANGELOG.md). In uso su una Riello Residence HM 25 KIS. Simulata e coperta da test (vedi [Sviluppo](#sviluppo)). Sono benvenuti riscontri da altre caldaie.
 
 ## Funzioni
 
