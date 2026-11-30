@@ -7,6 +7,8 @@ on:
 
 jobs:
   hacs:
+    # the HACS action (and HACS itself) only works with public repositories
+    if: ${{ !github.event.repository.private }}
     runs-on: ubuntu-latest
     steps:
       - uses: hacs/action@main

@@ -13,7 +13,7 @@
           "design_flow_temp": "Flow temperature at design conditions"
         },
         "data_description": {
-          "prefix": "The 'Prefix' field of the gateway MQTT page (default otgateway_<chipid>).",
+          "prefix": "The 'Prefix' field of the gateway MQTT page (default otgateway_ followed by the chip ID).",
           "outdoor_sensor": "An outdoor sensor or the weather entity (e.g. weather.forecast_home).",
           "design_outdoor_temp": "Coldest outdoor temperature the system is designed for (Rome ≈ 0 °C). Only the starting point: the curve is learned.",
           "design_flow_temp": "Flow temperature needed to keep 20 °C at that outdoor temperature (radiators ≈ 55-60 °C)."
@@ -21,7 +21,7 @@
       }
     },
     "error": {
-      "no_gateway": "No OTGateway data received on <prefix>/state. Check the prefix and that MQTT is enabled on the gateway."
+      "no_gateway": "No OTGateway data received on PREFIX/state. Check the prefix and that MQTT is enabled on the gateway."
     },
     "abort": {
       "already_configured": "This gateway is already configured.",
@@ -58,7 +58,7 @@
         },
         "data_description": {
           "min_flow_temp": "Leave 0 to use the boiler minimum (e.g. 40 °C on Riello with P417 default).",
-          "modulation_sensor": "Last part of the topic <prefix>/sensors/<name>, e.g. modulation_level.",
+          "modulation_sensor": "Last part of the topic PREFIX/sensors/NAME, e.g. modulation_level.",
           "cycle_period_min": "Length of an on+off cycle when the house needs less than the boiler minimum power.",
           "max_boost": "°C added to the curve when the room is well below target; reduced as the room approaches it.",
           "prediction_horizon_min": "How far ahead the room temperature is projected from its trend. Automatic: 30 min radiators, 90 min underfloor."

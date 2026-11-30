@@ -13,7 +13,7 @@
           "design_flow_temp": "Temperatura di mandata alle condizioni di progetto"
         },
         "data_description": {
-          "prefix": "Il campo 'Prefisso' della pagina MQTT della scheda (di default otgateway_<chipid>).",
+          "prefix": "Il campo 'Prefisso' della pagina MQTT della scheda (di default otgateway_ seguito dal chip ID).",
           "outdoor_sensor": "Un sensore esterno oppure l'entità meteo (es. weather.forecast_home).",
           "design_outdoor_temp": "Temperatura esterna più fredda di progetto (Roma ≈ 0 °C). È solo il punto di partenza: la curva viene appresa.",
           "design_flow_temp": "Mandata necessaria per tenere 20 °C a quella temperatura esterna (radiatori ≈ 55-60 °C)."
@@ -21,7 +21,7 @@
       }
     },
     "error": {
-      "no_gateway": "Nessun dato OTGateway ricevuto su <prefix>/state. Controlla il prefisso e che MQTT sia attivo sulla scheda."
+      "no_gateway": "Nessun dato OTGateway ricevuto su PREFISSO/state. Controlla il prefisso e che MQTT sia attivo sulla scheda."
     },
     "abort": {
       "already_configured": "Questa scheda è già configurata.",
@@ -58,7 +58,7 @@
         },
         "data_description": {
           "min_flow_temp": "Lascia 0 per usare il minimo della caldaia (es. 40 °C su Riello con P417 di fabbrica).",
-          "modulation_sensor": "Ultima parte del topic <prefix>/sensors/<nome>, es. modulation_level.",
+          "modulation_sensor": "Ultima parte del topic PREFISSO/sensors/NOME, es. modulation_level.",
           "cycle_period_min": "Durata di un ciclo acceso+pausa quando la casa chiede meno della potenza minima della caldaia.",
           "max_boost": "°C aggiunti alla curva quando l'ambiente è molto sotto il target; si riducono avvicinandosi.",
           "prediction_horizon_min": "Quanto avanti viene proiettata la temperatura ambiente dal suo andamento. Automatico: 30 min radiatori, 90 min pavimento."
