@@ -138,6 +138,7 @@ def build_config(entry: ConfigEntry) -> ControllerConfig:
     return ControllerConfig(
         prediction_horizon_min=horizon,
         trend_window_min=60.0 if underfloor else 30.0,
+        outdoor_attenuation_min=360.0 if underfloor else 180.0,
         max_boost=float(entry_value(entry, CONF_MAX_BOOST)),
         design_outdoor_temp=float(entry_value(entry, CONF_DESIGN_OUTDOOR)),
         design_flow_temp=float(entry_value(entry, CONF_DESIGN_FLOW)),
@@ -507,6 +508,7 @@ class SmartThermostat:
             "heat_up_rate_5_12": None if rates[1] is None else round(rates[1], 2),
             "heat_up_rate_above_12": None if rates[2] is None else round(rates[2], 2),
             "heat_up_episodes": self.heat_model.episodes,
+            "heat_up_rejected": self.heat_model.rejected,
         }
 
     async def async_remove_data(self) -> None:
@@ -592,8 +594,10 @@ class SmartThermostat:
         )
         if episode is not None:
             rate, outdoor = episode
-            self.heat_model.record(rate, outdoor)
-            _LOGGER.debug("Heat-up episode: %.2f °C/h at %s °C outdoor", rate, outdoor)
+            accepted = self.heat_model.record(rate, outdoor)
+            _LOGGER.debug(
+                "Heat-up episode: %.2f °C/h at %s °C outdoor (%s)", rate, outdoor, "used" if accepted else "outlier"
+            )
         await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint)
         await self._async_save()
         self._notify()

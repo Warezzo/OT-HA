@@ -249,7 +249,8 @@
           "hot_water": "In pausa – acqua calda",
           "room_not_stable": "In attesa – stanza non stabile",
           "settling": "In attesa – stanza in assestamento",
-          "after_target_change": "In attesa – target cambiato da poco"
+          "after_target_change": "In attesa – target cambiato da poco",
+          "outdoor_changing": "In attesa – temperatura esterna in rapido cambiamento"
         }
       },
       "learning_confidence": {

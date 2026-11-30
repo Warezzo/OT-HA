@@ -238,3 +238,14 @@ def test_override_set_while_home_dropped_when_house_empties():
     # within the away delay the override still holds
     recent = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(minutes=5))
     assert resolve(c, schedule=p.ScheduleState(on=True), presence=recent, override=ov).reason == p.TargetReason.OVERRIDE
+
+
+def test_heat_up_outliers_rejected():
+    m = p.HeatUpModel()
+    for _ in range(3):
+        assert m.record(1.0, 8.0)
+    assert not m.record(3.0, 8.0)  # sunny morning: 3x faster -> ignored
+    assert not m.record(0.3, 8.0)  # window open: 3x slower -> ignored
+    assert m.rate(8.0, 1.0) == pytest.approx(1.0)
+    assert m.rejected == 2
+    assert m.record(1.6, 8.0)  # plausible change is still learned

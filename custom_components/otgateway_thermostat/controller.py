@@ -68,6 +68,7 @@ class LearningState(StrEnum):
     ROOM_NOT_STABLE = "room_not_stable"
     SETTLING = "settling"
     AFTER_TARGET_CHANGE = "after_target_change"
+    OUTDOOR_CHANGING = "outdoor_changing"
 
 
 # thresholds used to summarise how much the curve has learned
@@ -98,6 +99,12 @@ class ControllerConfig:
     warm_up_full: float = 0.6  # predicted error where the boost is complete
     max_boost: float = 20.0  # max °C added on top of the curve by the correction
     filter_time_s: float = 300.0  # smoothing of the requested flow (sensor noise)
+
+    # Outdoor temperature seen by the curve: mix of actual and attenuated
+    # (the building reacts slowly to outdoor changes)
+    outdoor_attenuation_min: float = 180.0  # ~3 h radiators, ~6 h underfloor
+    outdoor_mix: float = 1.0  # share of the actual value in the effective outdoor (1 = no attenuation)
+    learning_max_outdoor_swing: float = 3.0  # no learning while actual and attenuated differ more
 
     # Room trend / prediction
     prediction_horizon_min: float = 30.0  # 30 radiators, ~90 underfloor
@@ -275,6 +282,7 @@ class _State:
     trend: float = 0.0
     filtered: Optional[float] = None
     learning: LearningState = LearningState.HEATING_OFF
+    outdoor_att: Optional[float] = None
 
     heating_on: bool = False
     heating_changed_at: float = -1e9
@@ -322,6 +330,18 @@ class HeatingController:
         if inp.max_flow_temp is not None and inp.max_flow_temp > low:
             high = min(high, inp.max_flow_temp)
         return low, max(high, low)
+
+    def _correction(self, p_term: float, integral: float, boost: float) -> float:
+        """°C added to the curve.
+
+        P + I can be negative (flow below the curve when the room is above or
+        climbing towards the target).  The warm-up boost only raises it: it is a
+        floor while active, never when it is zero.
+        """
+        correction = p_term + integral
+        if boost > 0:
+            correction = max(correction, boost)
+        return max(-self.cfg.max_boost, min(self.cfg.max_boost, correction))
 
     def _set_heating(self, on: bool, now: float) -> None:
         if on != self.state.heating_on:
@@ -377,9 +397,17 @@ class HeatingController:
 
         if inp.outdoor_temp is not None:
             st.last_outdoor = inp.outdoor_temp
-        outdoor = st.last_outdoor
-        if outdoor is None:
+            if st.outdoor_att is None:
+                st.outdoor_att = inp.outdoor_temp
+            elif dt > 0:
+                st.outdoor_att += min(1.0, dt / (cfg.outdoor_attenuation_min * 60.0)) * (
+                    inp.outdoor_temp - st.outdoor_att
+                )
+        if st.last_outdoor is None:
             outdoor = cfg.design_outdoor_temp + 10.0  # mild default until known
+        else:
+            att = st.outdoor_att if st.outdoor_att is not None else st.last_outdoor
+            outdoor = cfg.outdoor_mix * st.last_outdoor + (1.0 - cfg.outdoor_mix) * att
 
         # ---- heating off
         if not inp.enabled:
@@ -443,10 +471,19 @@ class HeatingController:
         elif st.blocked and room <= inp.target + cfg.overshoot_on and predicted < inp.target + cfg.overshoot_off:
             st.blocked = False
 
+        # lowest flow the boiler holds without cycling by itself
+        floor = min(low + self.params.low_load_raise, high) if cfg.low_load_enabled else low
+
         # ---- conditional integral (only near target, not when the trend already closes the gap)
-        requested = curve + p_term + st.integral
+        correction = self._correction(p_term, st.integral, boost)
+        output = curve + correction
+        # the lowest heat the output can represent: with low-load cycling the duty
+        # reaches 0 when the flow falls to room temperature, otherwise the floor
+        lower = room if cfg.low_load_enabled else floor
         closing = abs(error) > 0.3 and ((error > 0 and delta >= error) or (error < 0 and delta <= error))
-        saturated = (requested >= high and error > 0) or (requested <= inp.target and error < 0)
+        saturated = (
+            error > 0 and (output >= high or correction >= cfg.max_boost)
+        ) or (error < 0 and (output <= lower or correction <= -cfg.max_boost))
         if (
             dt > 0
             and abs(error) < cfg.integral_band
@@ -461,8 +498,7 @@ class HeatingController:
         # ---- self-tuning of the curve
         self._learn(inp, outdoor, error, now, dt)
         curve = curve_flow(inp.target, outdoor, self.params, cfg.emitter_exponent)
-        correction = max(p_term + st.integral, boost)
-        correction = max(-cfg.max_boost, min(cfg.max_boost, correction))
+        correction = self._correction(p_term, st.integral, boost)
         raw = curve + correction
         # first-order filter against sensor quantisation; fast right after a target change
         if st.filtered is None or now - st.target_changed_at <= cfg.setpoint_fast_window_s:
@@ -472,8 +508,6 @@ class HeatingController:
             st.filtered += alpha * (raw - st.filtered)
         requested = st.filtered
 
-        # ---- lowest flow the boiler holds without cycling by itself
-        floor = min(low + self.params.low_load_raise, high) if cfg.low_load_enabled else low
         self._watch_flame(inp, floor, now)
 
         common = {
@@ -631,6 +665,10 @@ class HeatingController:
             return
         if inp.dhw_active:
             st.learning = LearningState.HOT_WATER
+            return
+        if st.outdoor_att is not None and abs(inp.outdoor_temp - st.outdoor_att) > cfg.learning_max_outdoor_swing:
+            st.stable_since = None
+            st.learning = LearningState.OUTDOOR_CHANGING
             return
         if dt <= 0:
             return

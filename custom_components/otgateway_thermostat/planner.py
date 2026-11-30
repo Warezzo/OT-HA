@@ -85,7 +85,9 @@ class HeatUpModel:
 
     rates: list[Optional[float]] = field(default_factory=lambda: [None] * (len(OUTDOOR_BANDS) + 1))
     episodes: int = 0
+    rejected: int = 0
 
+    OUTLIER_FACTOR = 2.0
     RATE_MIN = 0.1
     RATE_MAX = 6.0
     ALPHA = 0.3
@@ -98,12 +100,23 @@ class HeatUpModel:
             value = sum(known) / len(known) if known else default
         return min(max(value, self.RATE_MIN), self.RATE_MAX)
 
-    def record(self, rate: float, outdoor: Optional[float]) -> None:
+    def record(self, rate: float, outdoor: Optional[float]) -> bool:
+        """Add a measured episode; returns False if it was rejected as an outlier.
+
+        Episodes far from what is already known (less than half or more than
+        twice the current value) are most likely helped or hindered by
+        something else - sun, a fireplace, open windows - and are ignored, so
+        the optimum start is not made too optimistic or too pessimistic.
+        """
         rate = min(max(rate, self.RATE_MIN), self.RATE_MAX)
         band = _band(outdoor)
         old = self.rates[band]
+        if old is not None and self.episodes >= 2 and not (old / self.OUTLIER_FACTOR <= rate <= old * self.OUTLIER_FACTOR):
+            self.rejected += 1
+            return False
         self.rates[band] = rate if old is None else old + self.ALPHA * (rate - old)
         self.episodes += 1
+        return True
 
     def hours_needed(self, gap: float, outdoor: Optional[float], default: float) -> float:
         if gap <= 0:
@@ -111,7 +124,7 @@ class HeatUpModel:
         return gap / self.rate(outdoor, default)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"rates": list(self.rates), "episodes": self.episodes}
+        return {"rates": list(self.rates), "episodes": self.episodes, "rejected": self.rejected}
 
     @classmethod
     def from_dict(cls, data: Any) -> HeatUpModel:
@@ -121,6 +134,7 @@ class HeatUpModel:
             if len(rates) == len(model.rates):
                 model.rates = rates
             model.episodes = int(data.get("episodes", 0) or 0)
+            model.rejected = int(data.get("rejected", 0) or 0)
         return model
 
 

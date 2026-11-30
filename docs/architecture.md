@@ -47,7 +47,7 @@ preheat when now ≥ next_event − lead
 
 `next_event` is the `next_event` attribute of the Schedule helper.
 
-The **heat-up rate** is learned from real episodes:
+The **heat-up rate** is learned from real episodes. Once a band has a value, episodes below half or above twice that value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up).
 - an episode starts when the target is at least 1 °C above the room and heating is on;
 - it ends at target − 0.2 °C, and its average °C/h is stored;
 - the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
@@ -91,14 +91,22 @@ predicted  = room + clamp(trend · horizon, ±1 °C)
 P          = kp · (target − predicted)
 boost      = max_boost · ramp(min(target − room, target − predicted); 0.1 → 0.6 °C)
 I         += kp · error · dt / Ti        only if |error| < 1 °C, the trend is not already closing the gap,
-                                         output not saturated, not blocked, no DHW
-correction = clamp(max(P + I, boost), ±max_boost)
+                                         not blocked, no DHW, and the output is not saturated:
+                                           upward:   curve + correction ≥ max flow, or correction = +max_boost
+                                           downward: curve + correction ≤ lowest representable heat
+                                                     (room temperature with low-load cycling, the floor without),
+                                                     or correction = −max_boost
+correction = P + I                       (can be negative: flow below the curve)
+if boost > 0: correction = max(correction, boost)
+correction = clamp(correction, ±max_boost)
 requested  = first-order filter (5 min) of curve + correction    (reset on target change)
 ```
 
 Overshoot block: when room ≥ target + 0.4, or room ≥ target and predicted ≥ target + 0.4. It is released at target + 0.1 once the prediction is back below target + 0.4.
 
 ### Self-tuning
+
+Learning pauses while the actual outdoor temperature differs by more than 3 °C from its 3-hour attenuated value (6 h for underfloor). This avoids learning during weather transients, when the building is not in equilibrium with the outdoor temperature.
 
 When the room has been stable for 60 min (|error| < 0.3 °C and |trend| < 0.15 °C/h) and the target has not changed for 4 h:
 

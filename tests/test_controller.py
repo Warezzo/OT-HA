@@ -207,13 +207,13 @@ def test_learning_state_and_confidence():
     ctrl.step(inp(t, room=18.0, outdoor=5.0))
     assert ctrl.state.learning == c.LearningState.ROOM_NOT_STABLE
     assert ctrl.confidence() == 0
-    for _ in range(int(3 * 3600 / 30)):
+    for _ in range(int(4 * 3600 / 30)):
         t += 30
-        out = ctrl.step(inp(t, room=20.0, outdoor=5.0 + (t % 7200) / 1800))
+        out = ctrl.step(inp(t, room=20.0, outdoor=5.0 + t / 3600 * 0.8))  # slow weather change
     assert out is not None
     assert ctrl.state.learning == c.LearningState.LEARNING
     assert ctrl.params.learned_seconds > 2 * 3600
-    assert ctrl.params.outdoor_max - ctrl.params.outdoor_min > 3
+    assert ctrl.params.outdoor_max - ctrl.params.outdoor_min > 1.5
     assert 10 < ctrl.confidence() < 100
 
 
@@ -250,3 +250,51 @@ def test_boost_still_works_after_setback():
     ctrl = make(low_load_enabled=False)
     out = ctrl.step(inp(0, room=17.0, outdoor=8.0, target=20.0))
     assert out.boost == pytest.approx(ctrl.cfg.max_boost)
+
+
+# ---- properties from the external review (0.5.0)
+
+def test_flow_can_go_below_curve_when_room_above_target():
+    """Room above target and still rising (not yet blocked): flow must drop below the curve."""
+    ctrl = make(low_load_enabled=False)
+    t = 0.0
+    out = None
+    for i in range(60):
+        out = ctrl.step(inp(t, room=round(20.0 + i * 0.3 / 60, 2), outdoor=0.0, min_flow=30))
+        t += 30
+    assert out.p_term < 0 and out.boost == 0
+    assert out.requested_flow < out.curve_flow - 1
+
+
+def test_no_integral_windup_at_floor_without_low_load():
+    """Low-load off: output stuck at the floor, room above target -> integral must not wind down."""
+    ctrl = make(low_load_enabled=False, learning_enabled=False)
+    t = 0.0
+    for _ in range(600):
+        ctrl.step(inp(t, room=20.3, outdoor=15.0, min_flow=40))
+        t += 30
+    assert ctrl.state.integral > -0.5
+
+
+def test_learning_paused_while_outdoor_changes_fast():
+    ctrl = make(learning_settle_min=0, learning_after_target_change_min=0)
+    t = 0.0
+    ctrl.step(inp(t, room=20.0, outdoor=10.0))
+    for _ in range(120):
+        t += 30
+        ctrl.step(inp(t, room=20.0, outdoor=2.0))  # sudden 8 °C drop
+    assert ctrl.state.learning == c.LearningState.OUTDOOR_CHANGING
+
+
+def test_effective_outdoor_attenuation_optional():
+    ctrl = make(low_load_enabled=False, outdoor_mix=0.5)
+    first = ctrl.step(inp(0, room=20.0, outdoor=10.0)).curve_flow
+    out = ctrl.step(inp(30, room=20.0, outdoor=0.0))  # step change
+    mid = c.curve_flow(20.0, 5.0, ctrl.params, ctrl.cfg.emitter_exponent)
+    assert first < out.curve_flow == pytest.approx(mid, abs=0.3)
+
+
+def test_low_load_to_modulation_is_continuous():
+    """At the boundary requested == floor the duty is 1: same heat as modulating at the floor."""
+    assert c.low_load_duty(40.0, 20.0, 40.0, 1.3) == pytest.approx(1.0)
+    assert c.low_load_duty(39.0, 20.0, 40.0, 1.3) == pytest.approx((19 / 20) ** 1.3)

@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.5.0 – Controller consistency fixes from external review
+
+### Fixed
+- **The flow could not go below the heating curve.** The correction was `max(P + I, boost)` with `boost ≥ 0`, so a negative P + I (room above target, or climbing fast towards it) was cut to zero. The boost is now a floor only while it is active, and the correction can be negative.
+- **Integral wind-up at the floor without low-load cycling.** The downward saturation compared the flow with the room *target*. It now uses the lowest heat the output can actually represent: room temperature with low-load cycling (duty 0), the floor without. Upward saturation also covers the boost limit.
+
+### Changed
+- **Curve learning pauses during weather transients.** No learning while the outdoor temperature differs by more than 3 °C from its 3-hour attenuated value (6 h for underfloor), so the curve does not learn conditions where the building is not in equilibrium. New learning state `outdoor_changing`.
+- **Heat-up rate outlier rejection.** Warm-ups faster or slower than twice / half the learned value (sun, fireplace, open window) are ignored, so the optimum start is neither too optimistic nor too pessimistic. The number of rejected episodes is in the learning report.
+- Optional attenuated outdoor temperature for the curve (`outdoor_mix`, not exposed and off by default: in simulation it did not improve control).
+
+### Notes
+- Closed-loop simulation against 0.4.2: same comfort and warm-up times after a night set-back, gas use equal or slightly lower.
+- New tests for the review properties: flow below the curve, no wind-up at the floor, learning pause, continuity between low load and modulation.
+
 ## 0.4.2 – Integration icon
 
 ### Added

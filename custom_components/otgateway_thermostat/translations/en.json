@@ -249,7 +249,8 @@
           "hot_water": "Paused – hot water",
           "room_not_stable": "Waiting – room not stable",
           "settling": "Waiting – room settling",
-          "after_target_change": "Waiting – recent target change"
+          "after_target_change": "Waiting – recent target change",
+          "outdoor_changing": "Waiting – outdoor temperature changing fast"
         }
       },
       "learning_confidence": {
