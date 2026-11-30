@@ -296,6 +296,14 @@ python tests/simulation.py old_controller.py   # compare two controller versions
 
 The control logic (`controller.py`) and the planner (`planner.py`) have no Home Assistant dependency, so they can be tested and simulated on their own. CI runs hassfest and the tests on every push. See [CONTRIBUTING.md](CONTRIBUTING.md).
 
+## Credits
+
+This integration exists thanks to **[OTGateway](https://github.com/Laxilef/OTGateway)** by **[Laxilef](https://github.com/Laxilef)**: the ESP8266/ESP32 OpenTherm gateway firmware that talks to the boiler and publishes everything over MQTT. OTGateway does the OpenTherm communication; this project only adds the control logic on the Home Assistant side.
+
+- OTGateway is a separate project, licensed under GPL-3.0. This repository contains no code from it: it only uses its documented MQTT interface (`state`, `settings`, `settings/set`, `sensors`).
+- If you find this integration useful, please consider starring and supporting [OTGateway](https://github.com/Laxilef/OTGateway) too.
+- Thanks also to the OpenTherm community projects that inspired some ideas, in particular [SAT – Smart Autotune Thermostat](https://github.com/Alexwijn/SAT), for low-load control on OpenTherm boilers.
+
 ## License
 
-MIT. Not affiliated with OTGateway, OpenTherm or any boiler manufacturer.
+MIT. Independent project, not affiliated with or endorsed by Laxilef/OTGateway, the OpenTherm Association or any boiler manufacturer. All trademarks belong to their owners.

@@ -158,4 +158,16 @@ pytest
 python tests/simulation.py
 ```
 
-Vedi [CONTRIBUTING.md](CONTRIBUTING.md). Licenza MIT.
+Vedi [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## Riconoscimenti
+
+Questa integrazione esiste grazie a **[OTGateway](https://github.com/Laxilef/OTGateway)** di **[Laxilef](https://github.com/Laxilef)**, il firmware per ESP8266/ESP32 che comunica con la caldaia in OpenTherm e pubblica tutto via MQTT. OTGateway gestisce la comunicazione OpenTherm; questo progetto aggiunge solo la logica di regolazione lato Home Assistant.
+
+- OTGateway è un progetto separato, con licenza GPL-3.0. Questo repository non contiene codice di OTGateway: usa soltanto la sua interfaccia MQTT documentata (`state`, `settings`, `settings/set`, `sensors`).
+- Se trovi utile questa integrazione, considera di mettere una stella e sostenere anche [OTGateway](https://github.com/Laxilef/OTGateway).
+- Grazie anche ai progetti della community OpenTherm che hanno ispirato alcune idee, in particolare [SAT – Smart Autotune Thermostat](https://github.com/Alexwijn/SAT) per il controllo a basso carico.
+
+## Licenza
+
+MIT. Progetto indipendente, non affiliato né approvato da Laxilef/OTGateway, dall'OpenTherm Association o da produttori di caldaie. I marchi appartengono ai rispettivi proprietari.
