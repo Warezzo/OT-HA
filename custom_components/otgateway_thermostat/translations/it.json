@@ -31,7 +31,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Impostazioni del regolatore",
+        "title": "Impostazioni",
+        "menu_options": {
+          "control": "Caldaia e regolazione",
+          "temperatures": "Temperature",
+          "schedule": "Fasce orarie e preriscaldamento",
+          "presence": "Presenza e arrivo"
+        }
+      },
+      "control": {
+        "title": "Caldaia e regolazione",
         "data": {
           "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
           "emitter": "Terminali di impianto",
@@ -49,10 +58,6 @@
           "modulation_sensor": "Nome sensore modulazione della scheda",
           "boiler_min_kw": "Potenza minima caldaia",
           "boiler_max_kw": "Potenza massima caldaia in riscaldamento",
-          "preset_comfort": "Temperatura comfort",
-          "preset_eco": "Temperatura eco",
-          "preset_sleep": "Temperatura notte",
-          "preset_away": "Temperatura fuori casa",
           "max_boost": "Spinta massima in riscaldamento rapido",
           "prediction_horizon_min": "Orizzonte di previsione (0 = automatico)"
         },
@@ -63,7 +68,58 @@
           "max_boost": "°C aggiunti alla curva quando l'ambiente è molto sotto il target; si riducono avvicinandosi.",
           "prediction_horizon_min": "Quanto avanti viene proiettata la temperatura ambiente dal suo andamento. Automatico: 30 min radiatori, 90 min pavimento."
         }
+      },
+      "temperatures": {
+        "title": "Temperature",
+        "description": "Usate dalle fasce (comfort/eco), dalla presenza (fuori casa) e dai preset.",
+        "data": {
+          "preset_comfort": "Comfort (dentro la fascia)",
+          "preset_eco": "Eco (fuori fascia)",
+          "preset_sleep": "Temperatura notte",
+          "preset_away": "Fuori casa (nessuno in casa)"
+        }
+      },
+      "schedule": {
+        "title": "Fasce orarie e preriscaldamento",
+        "description": "Crea le fasce con l'helper Pianificazione (Impostazioni > Helper). In modalità 'auto' del termostato il target è comfort dentro la fascia ed eco fuori.",
+        "data": {
+          "schedule_enabled": "Usa le fasce orarie",
+          "schedule_entity": "Entità pianificazione",
+          "override_until_next_event": "Le modifiche manuali durano fino al prossimo cambio di fascia",
+          "override_hours": "Altrimenti le modifiche manuali durano (0 = sempre)",
+          "preheat_enabled": "Preriscaldamento (partenza ottimizzata)",
+          "preheat_max_lead_min": "Anticipo massimo",
+          "preheat_margin_min": "Margine aggiuntivo",
+          "default_heat_rate": "Velocità di riscaldamento iniziale"
+        },
+        "data_description": {
+          "schedule_entity": "Un helper Pianificazione (fornisce il prossimo inizio per il preriscaldamento) o qualunque entità on/off.",
+          "preheat_enabled": "Accende prima della fascia comfort in modo che la stanza sia calda all'orario. L'anticipo si basa sulla velocità di riscaldamento reale appresa. Richiede un helper Pianificazione.",
+          "default_heat_rate": "°C all'ora guadagnati dalla stanza in riscaldamento; sostituito dal valore appreso dopo i primi riscaldamenti."
+        }
+      },
+      "presence": {
+        "title": "Presenza e arrivo",
+        "description": "Usa le entità persona. Quando non c'è nessuno il target diventa 'fuori casa'; quando qualcuno sta tornando riscalda in tempo per l'arrivo.",
+        "data": {
+          "presence_enabled": "Usa la presenza",
+          "persons": "Persone",
+          "away_delay_min": "Fuori casa dopo",
+          "presence_in_heat_mode": "Applica la presenza anche in modalità manuale (heat)",
+          "arrival_enabled": "Riscalda per l'arrivo (geofencing)",
+          "arrival_max_distance_km": "Considera arrivi entro",
+          "arrival_min_speed_kmh": "Velocità minima di avvicinamento",
+          "arrival_margin_min": "Margine sull'arrivo"
+        },
+        "data_description": {
+          "arrival_enabled": "Servono le coordinate GPS (app Companion). Il riscaldamento riparte quando il tempo di arrivo stimato è inferiore al tempo che serve alla casa per scaldarsi. Chi è fermo o si muove lentamente vicino a casa non lo attiva.",
+          "away_delay_min": "Evita di passare a fuori casa per uscite brevi."
+        }
       }
+    },
+    "error": {
+      "schedule_entity_required": "Seleziona l'entità di pianificazione o disattiva le fasce.",
+      "persons_required": "Seleziona almeno una persona o disattiva la presenza."
     }
   },
   "selector": {
@@ -80,7 +136,7 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "none": "Manuale",
+              "none": "Nessuno (fascia / manuale)",
               "comfort": "Comfort",
               "eco": "Eco",
               "sleep": "Notte",
@@ -144,6 +200,31 @@
       },
       "floor_flow": {
         "name": "Mandata minima stabile"
+      },
+      "target_reason": {
+        "name": "Motivo del target",
+        "state": {
+          "off": "Spento",
+          "manual": "Manuale",
+          "override": "Modifica temporanea",
+          "schedule_comfort": "Fascia – comfort",
+          "schedule_eco": "Fascia – eco",
+          "preheat": "Preriscaldamento",
+          "away": "Fuori casa",
+          "arriving": "In arrivo a casa"
+        }
+      },
+      "effective_target": {
+        "name": "Target effettivo"
+      },
+      "preheat_start": {
+        "name": "Prossimo inizio preriscaldamento"
+      },
+      "heat_up_rate": {
+        "name": "Velocità di riscaldamento appresa"
+      },
+      "arrival_eta": {
+        "name": "Arrivo stimato tra"
       }
     },
     "button": {

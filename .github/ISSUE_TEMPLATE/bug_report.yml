@@ -1,0 +1,28 @@
+name: Bug report
+description: Something does not work as expected
+labels: [bug]
+body:
+  - type: input
+    id: version
+    attributes:
+      label: Integration version
+      placeholder: "0.3.0"
+    validations:
+      required: true
+  - type: input
+    id: boiler
+    attributes:
+      label: Boiler model and OTGateway firmware version
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened and what did you expect?
+    validations:
+      required: true
+  - type: textarea
+    id: diagnostics
+    attributes:
+      label: Diagnostics
+      description: Attach the diagnostics file (integration page → ⋮ → Download diagnostics) and, if possible, debug logs.

@@ -1,0 +1,137 @@
+# OTGateway Smart Thermostat
+
+*[Read in English](README.md)*
+
+Termostato ambiente per **Home Assistant** che impara da solo e compensa con la temperatura esterna. Pilota una caldaia OpenTherm tramite **[OTGateway](https://github.com/Laxilef/OTGateway)** (firmware Laxilef) via MQTT.
+
+OTGateway resta il trasporto OpenTherm. Tutto il resto gira in Home Assistant e si configura da interfaccia, senza YAML:
+
+- una curva climatica che impara la casa;
+- una mandata che segue la temperatura della stanza;
+- cicli lunghi e regolari quando la casa chiede meno della potenza minima della caldaia;
+- fasce orarie con partenza ottimizzata;
+- presenza, con preriscaldamento per l'arrivo.
+
+Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
+
+> **Stato:** versione 0.3.0, in uso su una Riello Residence HM 25 KIS. Simulata e coperta da test (vedi [Sviluppo](#sviluppo)). Sono benvenuti riscontri da altre caldaie.
+
+## Funzioni
+
+**Controllo della caldaia**
+
+| Funzione | Cosa fa | Disattivabile |
+|---|---|---|
+| Curva climatica | Curva fisica per radiatori `mandata = target + offset + pendenza·(target − esterna)^(1/n)`, con n = 1,3 per i radiatori e 1,1 per il pavimento | — |
+| Autotaratura della curva | Sposta la correzione di lungo periodo su pendenza e offset quando la stanza è stabile, così la curva impara la casa durante la stagione | ✓ |
+| Mandata dinamica predittiva | Calcola l'andamento della stanza (°C/h) e la temperatura prevista. La mandata scende in anticipo se la stanza sta già salendo e sale in anticipo se scende | orizzonte configurabile |
+| Riscaldamento rapido | Fino a +20 °C sulla curva quando la stanza è lontana dal target; la spinta cala mentre la differenza prevista si chiude, senza superare il target | spinta = 0 |
+| Protezione dalla sovratemperatura | Ferma il riscaldamento a target + 0,4 °C, oppure quando si prevede di arrivarci | — |
+| Cicli a basso carico | Sotto la mandata minima della caldaia fa cicli lunghi a tempo, con il duty calcolato dalla legge di emissione dei radiatori, invece di lasciare che la caldaia si accenda e spenga da sola | ✓ |
+| Mandata minima adattiva | Alza di 1 °C la mandata dei cicli se la caldaia si spegne da sola durante un ciclo, e la riabbassa dopo diversi cicli puliti | — |
+| Tempi minimi di accensione e pausa | Configurabili. Ogni fase parte quando la caldaia commuta davvero | ✓ (valori) |
+| Scritture limitate sulla flash | Setpoint intero e filtrato contro il rumore del sensore; cambia al massimo ogni 5 minuti (subito solo dopo un cambio di target) e i duplicati non vengono inviati | — |
+
+**Pianificazione**
+
+| Funzione | Cosa fa | Disattivabile |
+|---|---|---|
+| Fasce orarie | Comfort dentro le fasce di un helper **Pianificazione** di Home Assistant, eco fuori | ✓ |
+| Preriscaldamento (partenza ottimizzata) | Accende prima della fascia comfort, così la stanza è calda all'orario. L'anticipo si basa sulla velocità di riscaldamento reale della casa, appresa per fasce di temperatura esterna | ✓ |
+| Modifica temporanea | In modalità auto una temperatura o un preset scelti a mano valgono fino al prossimo cambio di fascia, oppure per un numero di ore impostabile | ✓ |
+| Presenza | Temperatura "fuori casa" quando non c'è nessuno da un certo tempo. Opzionale anche in modalità manuale | ✓ |
+| Riscaldamento per l'arrivo (geofencing) | Riaccende quando qualcuno **sta tornando** e il tempo di arrivo stimato è inferiore al tempo che serve alla casa per scaldarsi. Chi è fermo o si muove lentamente vicino a casa non lo attiva | ✓ |
+
+**Monitoraggio**
+
+Sensori di motivo del target, target effettivo, mandata richiesta e inviata, andamento e temperatura prevista della stanza, duty cycle, potenza stimata in kW, accensioni nell'ultima ora, ΔT mandata-ritorno e parametri appresi. C'è anche un file di diagnostica scaricabile. Quando Home Assistant si arresta in modo ordinato, la scheda resta accesa sul valore della curva.
+
+Il funzionamento interno è descritto in [docs/architecture.md](docs/architecture.md) (in inglese).
+
+## Requisiti
+
+- Home Assistant **2025.2** o successivo, con l'integrazione **MQTT** configurata.
+- **OTGateway** (firmware Laxilef) con MQTT attivo sullo stesso broker.
+- Un sensore della temperatura ambiente e una temperatura esterna (sensore oppure entità `weather.*`).
+- Facoltativi: un helper **Pianificazione** ed entità `person.*`. Per l'arrivo servono le coordinate GPS, ad esempio dall'app Companion.
+
+## Installazione
+
+- **HACS:** ⋮ → Repository personalizzati → `https://github.com/Warezzo/OT-HA`, categoria *Integration*. Poi installa e riavvia.
+- **Manuale:** copia `custom_components/otgateway_thermostat` in `config/custom_components/` e riavvia.
+
+Poi vai in **Impostazioni → Dispositivi e servizi → Aggiungi integrazione → OTGateway Smart Thermostat** e inserisci:
+- il prefisso MQTT della scheda;
+- il sensore della stanza;
+- la temperatura esterna;
+- il tipo di terminali (radiatori o pavimento);
+- il punto di progetto della curva, ad esempio 0 °C esterni e 55 °C di mandata per Roma. È solo il punto di partenza: la curva poi viene appresa.
+
+## Opzioni
+
+Dal pulsante **Configura** trovi quattro sezioni:
+
+1. **Caldaia e regolazione:**
+   - mandata minima (0 = letta dalla caldaia) e massima;
+   - cicli a basso carico, con periodo, accensione minima e pausa minima;
+   - autotaratura della curva;
+   - guadagno e tempo integrale della correzione ambiente;
+   - spinta massima in riscaldamento rapido e orizzonte di previsione;
+   - nome del sensore di modulazione, potenza minima e massima della caldaia.
+2. **Temperature:** comfort 21, eco 19, notte 18, fuori casa 16 °C.
+3. **Fasce orarie e preriscaldamento:**
+   - interruttore e entità di pianificazione;
+   - durata delle modifiche manuali (fino al prossimo cambio di fascia, oppure per N ore);
+   - interruttore del preriscaldamento, anticipo massimo (180 min), margine (10 min) e velocità di riscaldamento iniziale (1 °C/h).
+4. **Presenza e arrivo:**
+   - interruttore, persone, ritardo prima di passare a "fuori casa" (15 min) e uso anche in modalità manuale;
+   - interruttore dell'arrivo, distanza massima (30 km), velocità minima di avvicinamento (10 km/h) e margine (10 min).
+
+Le descrizioni complete con tutti i valori predefiniti sono nel [README in inglese](README.md#configuration).
+
+## Modalità e priorità
+
+Il termostato ha le modalità **heat** (manuale), **off** e, se attivi le fasce o la presenza, **auto**.
+
+Priorità del target, dalla più alta alla più bassa:
+1. spento;
+2. modifica temporanea (una modifica fatta mentre eri in casa decade quando la casa si svuota; una fatta da fuori, per esempio dal telefono mentre rientri, resta valida);
+3. fuori casa;
+4. in arrivo;
+5. fascia (comfort o eco);
+6. preriscaldamento;
+7. manuale.
+
+Il preset **none** in modalità auto annulla la modifica temporanea. Una presenza sconosciuta conta come "in casa", così non ti ritrovi la casa fredda per errore.
+
+## Automazioni esistenti
+
+L'integrazione disattiva curva, PID e turbo di OTGateway e da quel momento gestisce lei `heating.enabled` e `heating.target`.
+
+- Le automazioni che accendono o spengono la scheda o ne cambiano il target vanno spostate sull'entità climate.
+- Quelle di presenza che impostano temperature vanno sostituite con le opzioni di presenza e arrivo.
+- Le automazioni che leggono i sensori della scheda o le inviano le temperature non creano conflitti.
+
+## Note sulle caldaie
+
+**Riello Residence HM:**
+- la mandata minima in alta temperatura è 40 °C (P417);
+- la caldaia ignora la modulazione massima (ID 14) e non comunica l'ID 15, quindi imposta 2,5 / 20 kW nelle opzioni (25 KIS);
+- il circolatore (P405) e l'antiriciclo (P410) si impostano sulla caldaia.
+
+## Limiti
+
+- Se Home Assistant si blocca all'improvviso, la scheda mantiene l'ultimo comando ricevuto: valuta un watchdog esterno.
+- Gestisce una sola zona.
+- Per l'arrivo serve il GPS del telefono.
+- Non è un dispositivo di sicurezza: le protezioni restano nella caldaia e in OTGateway.
+
+## Sviluppo
+
+```bash
+pip install pytest-homeassistant-custom-component
+pytest
+python tests/simulation.py
+```
+
+Vedi [CONTRIBUTING.md](CONTRIBUTING.md). Licenza MIT.

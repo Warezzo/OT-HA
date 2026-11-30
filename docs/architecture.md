@@ -1,0 +1,155 @@
+# Architecture
+
+```
+custom_components/otgateway_thermostat/
+├── __init__.py       setup / unload
+├── config_flow.py    initial setup + options menu (control, temperatures, schedule, presence)
+├── const.py          option keys and defaults
+├── hub.py            MQTT link to OTGateway (state, settings, sensors, commands)
+├── planner.py        room target: schedule, pre-heat, override, presence, arrival   (no HA imports)
+├── controller.py     flow temperature and on/off decisions                          (no HA imports)
+├── thermostat.py     runtime: reads HA entities, runs planner + controller, persists learning
+├── climate.py        thermostat entity (heat / auto / off, presets)
+├── sensor.py         diagnostic sensors
+├── button.py         reset learning
+└── diagnostics.py    diagnostics download
+```
+
+`planner.py` and `controller.py` are pure Python. Every behaviour below is covered by `tests/test_planner.py`, `tests/test_controller.py` and the closed-loop `tests/simulation.py`.
+
+## Control step
+
+Every 30 s, and on any change of the room, outdoor, schedule or person entities:
+
+```
+planner.resolve()  ->  room target + reason
+controller.step()  ->  heating enabled + flow setpoint
+hub.async_apply()  ->  PREFIX/settings/set {"heating": {"enabled": .., "target": ..}}
+```
+
+## Planner
+
+### Priority
+
+`off` > `override` > `away` > `arriving` > `schedule_comfort` / `schedule_eco` > `preheat` > `manual`.
+
+An override set while somebody was home is dropped once the house has been empty for `away_delay`. An override set while away is honoured, so changing the temperature from the phone on the way back works.
+
+The planner first works out what would apply if somebody were home (the *home target*). Presence can then replace it with the away temperature.
+
+### Optimum start
+
+```
+hours_needed = (comfort − room) / heat_up_rate(outdoor)
+lead         = min(hours_needed + margin, max_lead)
+preheat when now ≥ next_event − lead
+```
+
+`next_event` is the `next_event` attribute of the Schedule helper.
+
+The **heat-up rate** is learned from real episodes:
+- an episode starts when the target is at least 1 °C above the room and heating is on;
+- it ends at target − 0.2 °C, and its average °C/h is stored;
+- the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
+- unknown bands fall back to the mean of the known ones, then to the configured default.
+
+### Presence and arrival
+
+Each `person.*` is either home, away (`not_home` or any other zone) or unknown. Unknown counts as home.
+
+The away temperature applies when everybody is away for longer than `away_delay`.
+
+For arrival, the distance from `zone.home` is computed from the person's GPS coordinates and kept over a 15-minute window. Then:
+
+```
+approach_speed = (first distance − last distance) / elapsed     (needs ≥ 3 min of data)
+eta            = distance / approach_speed                       (only if speed ≥ min_speed and distance ≤ max_distance)
+arriving       when eta ≤ hours_needed(home_target − room) + margin
+```
+
+A person who is stopped, slow, or moving away near home has no ETA, so a visit to neighbours or a pass-by never starts the heating.
+
+### Override
+
+In auto mode with a schedule, a temperature or preset change becomes an override. It lasts until the schedule's `next_event`, or for `override_hours`, or forever if that is 0. In heat mode, or in auto mode with presence only, the change simply becomes the new manual target.
+
+## Controller
+
+### Heating curve
+
+```
+flow = target + offset + gain · max(target − outdoor, 0)^(1/n)        n = 1.3 radiators, 1.1 underfloor
+```
+
+The initial `gain` passes through the design point (design outdoor temperature, design flow temperature at 20 °C).
+
+### Prediction and correction
+
+```
+trend      = least-squares slope of the room temperature over 30 min (60 min underfloor), °C/h, clamped ±3
+predicted  = room + clamp(trend · horizon, ±1 °C)
+P          = kp · (target − predicted)
+boost      = max_boost · ramp((target − predicted); 0.1 → 0.6 °C)
+I         += kp · error · dt / Ti        only if |error| < 1 °C, the trend is not already closing the gap,
+                                         output not saturated, not blocked, no DHW
+correction = clamp(max(P + I, boost), ±max_boost)
+requested  = first-order filter (5 min) of curve + correction    (reset on target change)
+```
+
+Overshoot block: when room ≥ target + 0.4, or room ≥ target and predicted ≥ target + 0.4. It is released at target + 0.1 once the prediction is back below target + 0.4.
+
+### Self-tuning
+
+When the room has been stable for 60 min (|error| < 0.3 °C and |trend| < 0.15 °C/h) and the target has not changed for 4 h:
+
+```
+x       = (target − outdoor)^(1/n)
+gain   += μ · I · x / (1 + x²)
+offset += μ · I / (1 + x²)
+I      -= Δgain · x + Δoffset        (output stays continuous)
+```
+
+### Modulating or low load
+
+The floor is the boiler minimum flow (OpenTherm ID 49, or the option) plus the learned `low_load_raise`.
+
+- **requested ≥ floor + 2 °C**: modulating. The setpoint is the requested flow, clamped between the floor and the maximum.
+- **requested < floor**: low load, with time-proportional cycles at the floor:
+
+  ```
+  duty    = ((requested − room) / (floor − room))^n      radiator emission ∝ ΔT^n
+  on      = max(min_on, duty · period)
+  off     = clamp(on · (1 − duty) / duty, min_off, max_off)
+  ```
+
+  Phase timers start when the boiler actually switches, so minimum times never shorten a phase.
+
+Adaptive floor:
+- if the flame goes out by itself while heating is requested at the floor, the floor rises by 1 °C (immediately when modulating, at the end of the phase in low load);
+- after 6 clean low-load phases it is lowered by 1 °C.
+
+### Writes to the gateway
+
+Every accepted `settings/set` is written to the gateway flash, so:
+- the setpoint is an integer and changes at most every 5 min;
+- a change of 3 °C or more goes out immediately, but only within 3 min of a target change;
+- duplicates are not sent;
+- values the gateway reports back differently are re-sent at most every 2 min.
+
+In simulation this gives 2–4 writes per hour.
+
+## Gateway (MQTT)
+
+| Topic | Use |
+|---|---|
+| `PREFIX/status` | `online` / `offline`. When the gateway comes back online the commands are re-sent |
+| `PREFIX/state` | Boiler data: flame, temperatures, min/max flow (ID 48/49), power, fault |
+| `PREFIX/settings` | Gateway settings, used to check that our commands were applied |
+| `PREFIX/settings/set` | Commands. The target is clamped to the gateway's own min/max, otherwise the firmware resets it to 40 °C |
+| `PREFIX/sensors/NAME` | Modulation level and other configured sensors |
+
+## Persistence
+
+`.storage/otgateway_thermostat.ENTRY_ID` holds the learned curve, the low-load raise, the integral and the heat-up model. It is saved at most every 10 minutes and on shutdown.
+
+The climate entity restores the mode, the manual target and an active override.

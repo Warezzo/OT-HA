@@ -1,0 +1,26 @@
+# Changelog
+
+## 0.3.0
+
+### Added
+- **Schedule** support through any Home Assistant Schedule helper (or an on/off entity): comfort inside, eco outside, in the new climate **auto** mode.
+- **Optimum start / pre-heat**: starts before the next comfort period. The lead time comes from a heat-up rate learned from real warm-up episodes, per outdoor-temperature band.
+- **Temporary override** in auto mode with a schedule: a manual temperature or preset lasts until the next schedule change, or for a configurable number of hours. An override set while away wins over *away*; one set while home is dropped when the house empties.
+- **Presence**: away temperature when all selected people are away, after a configurable delay. Optional in manual mode.
+- **Arrival pre-heat (geofencing)**: GPS distance and approach speed give an ETA. Heating restarts when the ETA is shorter than the time the house needs to warm up. Stationary or slow movement near home does not trigger it.
+- Options split into four sections (boiler and control, temperatures, schedule and pre-heat, presence and arrival). Every feature has its own switch.
+- Sensors: target reason, effective target, next pre-heat start, learned heat-up rate, arrival ETA.
+- Documentation in English and Italian, architecture notes, contribution guide and issue templates.
+
+### Changed
+- An orderly stop leaves the gateway on the curve value for the current target (the away temperature when away).
+
+## 0.2.0
+- Predictive dynamic flow: room trend, predicted room temperature, proportional term on the predicted error.
+- Smooth warm-up boost, conditional integral, predictive overshoot protection.
+- Requested flow filtered; fast setpoint path only after a target change.
+- Low-load phases start when the boiler actually switches.
+- Learning waits 4 h after a target change; the integral is persisted; stale room sensor detection.
+
+## 0.1.0
+- First version: native OTGateway (Laxilef) MQTT link, weather-compensated curve with self-tuning, PI room correction, low-load cycling with adaptive floor, diagnostic sensors.

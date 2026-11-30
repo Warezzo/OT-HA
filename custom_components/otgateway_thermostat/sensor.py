@@ -12,19 +12,27 @@ from homeassistant.components.sensor import (
     SensorEntityDescription,
     SensorStateClass,
 )
-from homeassistant.const import PERCENTAGE, EntityCategory, UnitOfPower, UnitOfTemperature
+from homeassistant.const import (
+    PERCENTAGE,
+    EntityCategory,
+    UnitOfPower,
+    UnitOfTemperature,
+    UnitOfTime,
+)
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddConfigEntryEntitiesCallback
 
 from . import OTGThermostatConfigEntry
 from .controller import ControlMode
 from .entity import OTGThermostatEntity
+from .planner import TargetReason
 from .thermostat import SmartThermostat
 
 
 @dataclass(frozen=True, kw_only=True)
 class OTGSensorDescription(SensorEntityDescription):
     value_fn: Callable[[SmartThermostat], Any]
+    exists_fn: Callable[[SmartThermostat], bool] = lambda _t: True
 
 
 def _out(attr: str, digits: int = 1) -> Callable[[SmartThermostat], Any]:
@@ -38,6 +46,44 @@ def _out(attr: str, digits: int = 1) -> Callable[[SmartThermostat], Any]:
 
 
 SENSORS: tuple[OTGSensorDescription, ...] = (
+    OTGSensorDescription(
+        key="target_reason",
+        translation_key="target_reason",
+        device_class=SensorDeviceClass.ENUM,
+        options=[r.value for r in TargetReason],
+        value_fn=lambda t: t.reason.value if t.reason else None,
+    ),
+    OTGSensorDescription(
+        key="effective_target",
+        translation_key="effective_target",
+        device_class=SensorDeviceClass.TEMPERATURE,
+        native_unit_of_measurement=UnitOfTemperature.CELSIUS,
+        state_class=SensorStateClass.MEASUREMENT,
+        value_fn=lambda t: t.target,
+    ),
+    OTGSensorDescription(
+        key="preheat_start",
+        translation_key="preheat_start",
+        device_class=SensorDeviceClass.TIMESTAMP,
+        value_fn=lambda t: t.decision.preheat_start if t.decision else None,
+        exists_fn=lambda t: t.plan_cfg.schedule_enabled and t.plan_cfg.preheat_enabled,
+    ),
+    OTGSensorDescription(
+        key="heat_up_rate",
+        translation_key="heat_up_rate",
+        native_unit_of_measurement="°C/h",
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.heat_up_rate,
+    ),
+    OTGSensorDescription(
+        key="arrival_eta",
+        translation_key="arrival_eta",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.MINUTES,
+        value_fn=lambda t: None if t.presence.eta_min is None else round(t.presence.eta_min),
+        exists_fn=lambda t: t.plan_cfg.presence_enabled and t.plan_cfg.arrival_enabled,
+    ),
     OTGSensorDescription(
         key="control_mode",
         translation_key="control_mode",
@@ -162,7 +208,7 @@ async def async_setup_entry(
     async_add_entities: AddConfigEntryEntitiesCallback,
 ) -> None:
     thermostat = entry.runtime_data
-    async_add_entities(OTGSensor(thermostat, desc) for desc in SENSORS)
+    async_add_entities(OTGSensor(thermostat, desc) for desc in SENSORS if desc.exists_fn(thermostat))
 
 
 class OTGSensor(OTGThermostatEntity, SensorEntity):

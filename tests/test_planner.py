@@ -1,0 +1,240 @@
+"""Scenarios of the target planner (schedule, pre-heat, presence, arrival)."""
+
+from __future__ import annotations
+
+import importlib.util
+import pathlib
+import sys
+from datetime import UTC, datetime, timedelta
+
+import pytest
+
+ROOT = pathlib.Path(__file__).resolve().parents[1]
+_spec = importlib.util.spec_from_file_location(
+    "otg_planner", ROOT / "custom_components" / "otgateway_thermostat" / "planner.py"
+)
+p = importlib.util.module_from_spec(_spec)
+sys.modules["otg_planner"] = p
+_spec.loader.exec_module(p)  # type: ignore[union-attr]
+
+NOW = datetime(2026, 12, 1, 5, 0, tzinfo=UTC)
+HOME = p.PresenceSnapshot(anyone_home=True)
+UNKNOWN = p.PresenceSnapshot(anyone_home=None)
+
+
+def cfg(**kw):
+    base = dict(schedule_enabled=True, comfort_temp=20.0, eco_temp=17.0, away_temp=16.0)
+    base.update(kw)
+    return p.PlannerConfig(**base)
+
+
+def resolve(c, *, hvac="auto", schedule=None, presence=HOME, room=17.0, outdoor=8.0, override=None,
+            manual=20.5, model=None, now=NOW):
+    return p.resolve(
+        now=now, hvac=hvac, manual_target=manual, override=override,
+        schedule=schedule or p.ScheduleState(on=False, next_event=NOW + timedelta(hours=2)),
+        presence=presence, room=room, outdoor=outdoor, model=model or p.HeatUpModel(), cfg=c,
+    )
+
+
+def test_off():
+    assert resolve(cfg(), hvac="off").target is None
+
+
+def test_heat_mode_is_manual_and_ignores_schedule():
+    d = resolve(cfg(), hvac="heat")
+    assert d.target == 20.5 and d.reason == p.TargetReason.MANUAL
+
+
+def test_schedule_on_off():
+    assert resolve(cfg(), schedule=p.ScheduleState(on=True)).reason == p.TargetReason.SCHEDULE_COMFORT
+    d = resolve(cfg(preheat_enabled=False))
+    assert d.target == 17.0 and d.reason == p.TargetReason.SCHEDULE_ECO
+
+
+def test_auto_without_schedule_feature_uses_manual():
+    d = resolve(cfg(schedule_enabled=False))
+    assert d.reason == p.TargetReason.MANUAL
+
+
+def test_preheat_starts_with_learned_rate():
+    model = p.HeatUpModel()
+    model.record(1.0, 8.0)  # 1 °C/h -> 3 h for 17->20, capped at 180 min lead
+    c = cfg(preheat_enabled=True, preheat_max_lead_min=240, preheat_margin_min=0)
+    sched = p.ScheduleState(on=False, next_event=NOW + timedelta(hours=4))
+    d = resolve(c, schedule=sched, model=model)
+    assert d.reason == p.TargetReason.SCHEDULE_ECO
+    assert d.preheat_start == NOW + timedelta(hours=1)
+    d = resolve(c, schedule=sched, model=model, now=NOW + timedelta(hours=1, minutes=1))
+    assert d.reason == p.TargetReason.PREHEAT and d.target == 20.0
+
+
+def test_preheat_lead_is_capped():
+    model = p.HeatUpModel()
+    model.record(0.2, 8.0)  # very slow house: 15 h needed
+    c = cfg(preheat_enabled=True, preheat_max_lead_min=120, preheat_margin_min=0)
+    d = resolve(c, schedule=p.ScheduleState(on=False, next_event=NOW + timedelta(hours=3)), model=model)
+    assert d.preheat_start == NOW + timedelta(hours=1)
+
+
+def test_preheat_disabled_flag():
+    c = cfg(preheat_enabled=False)
+    d = resolve(c, schedule=p.ScheduleState(on=False, next_event=NOW + timedelta(minutes=5)))
+    assert d.reason == p.TargetReason.SCHEDULE_ECO and d.preheat_start is None
+
+
+def test_override_until_next_event_then_back_to_schedule():
+    c = cfg()
+    nxt = NOW + timedelta(hours=2)
+    sched = p.ScheduleState(on=False, next_event=nxt)
+    until = p.override_until(NOW, sched, c)
+    assert until == nxt
+    ov = p.Override(22.0, until)
+    assert resolve(c, schedule=sched, override=ov).reason == p.TargetReason.OVERRIDE
+    later = resolve(c, schedule=p.ScheduleState(on=True), override=ov, now=nxt + timedelta(seconds=1))
+    assert later.reason == p.TargetReason.SCHEDULE_COMFORT
+
+
+def test_override_hours_without_next_event():
+    c = cfg(override_hours=4)
+    assert p.override_until(NOW, p.ScheduleState(on=True), c) == NOW + timedelta(hours=4)
+    c = cfg(override_hours=0)
+    assert p.override_until(NOW, p.ScheduleState(on=True), c) is None
+
+
+def test_away_after_delay_only():
+    c = cfg(presence_enabled=True, away_delay_min=15)
+    sched = p.ScheduleState(on=True)
+    left = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(minutes=5))
+    assert resolve(c, schedule=sched, presence=left).reason == p.TargetReason.SCHEDULE_COMFORT
+    gone = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(minutes=20))
+    d = resolve(c, schedule=sched, presence=gone)
+    assert d.reason == p.TargetReason.AWAY and d.target == 16.0
+    assert d.home_target == 20.0
+
+
+def test_unknown_presence_is_treated_as_home():
+    c = cfg(presence_enabled=True)
+    d = resolve(c, schedule=p.ScheduleState(on=True), presence=UNKNOWN)
+    assert d.reason == p.TargetReason.SCHEDULE_COMFORT
+
+
+def test_presence_flag_off_ignores_absence():
+    c = cfg(presence_enabled=False)
+    gone = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=3))
+    assert resolve(c, schedule=p.ScheduleState(on=True), presence=gone).reason == p.TargetReason.SCHEDULE_COMFORT
+
+
+def test_presence_in_heat_mode_is_optional():
+    gone = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=3))
+    assert resolve(cfg(presence_enabled=True), hvac="heat", presence=gone).reason == p.TargetReason.MANUAL
+    d = resolve(cfg(presence_enabled=True, presence_in_heat_mode=True), hvac="heat", presence=gone)
+    assert d.reason == p.TargetReason.AWAY
+
+
+def test_arrival_preheats_only_when_eta_within_heat_up_time():
+    model = p.HeatUpModel()
+    model.record(1.5, 8.0)
+    c = cfg(presence_enabled=True, arrival_enabled=True, arrival_margin_min=10)
+    sched = p.ScheduleState(on=True)
+    # room 18.5, target 20 -> 1 h + 10 min margin
+    far = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=2), eta_min=120)
+    assert resolve(c, schedule=sched, presence=far, room=18.5, model=model).reason == p.TargetReason.AWAY
+    near = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=2), eta_min=60)
+    d = resolve(c, schedule=sched, presence=near, room=18.5, model=model)
+    assert d.reason == p.TargetReason.ARRIVING and d.target == 20.0
+
+
+def test_arrival_flag_off():
+    c = cfg(presence_enabled=True, arrival_enabled=False)
+    near = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=2), eta_min=5)
+    assert resolve(c, schedule=p.ScheduleState(on=True), presence=near).reason == p.TargetReason.AWAY
+
+
+def test_person_tracker_pass_by_is_not_an_arrival():
+    """Someone parked near home (e.g. visiting relatives) must not trigger heating."""
+    t = p.PersonTracker()
+    for i in range(15):
+        t.update(i * 60.0, False, 2.0)  # stationary 2 km from home for 15 min
+    assert t.eta_min(10) is None
+
+
+def test_person_tracker_real_arrival():
+    t = p.PersonTracker()
+    for i in range(6):
+        t.update(i * 60.0, False, 20.0 - i * 0.8)  # 48 km/h towards home
+    assert t.approach_speed_kmh() == pytest.approx(48, rel=0.01)
+    assert t.eta_min(10) == pytest.approx(16.0 / 48 * 60, rel=0.01)
+
+
+def test_person_tracker_moving_away():
+    t = p.PersonTracker()
+    for i in range(6):
+        t.update(i * 60.0, False, 5.0 + i)
+    assert t.eta_min(10) is None
+
+
+def test_presence_snapshot():
+    c = cfg(arrival_max_distance_km=30)
+    a, b = p.PersonTracker(), p.PersonTracker()
+    a.update(0, True, None)
+    b.update(0, False, 40.0)
+    assert p.presence_snapshot({"a": a, "b": b}, None, c).anyone_home is True
+    a.update(0, False, 100.0)
+    snap = p.presence_snapshot({"a": a, "b": b}, NOW, c)
+    assert snap.anyone_home is False and snap.nearest_km == 40.0 and snap.eta_min is None
+
+
+def test_heat_up_model_learns_per_band_and_falls_back():
+    m = p.HeatUpModel()
+    assert m.rate(0.0, 1.0) == 1.0
+    m.record(0.5, 2.0)
+    assert m.rate(2.0, 1.0) == 0.5
+    assert m.rate(15.0, 1.0) == 0.5  # unknown band -> mean of known
+    m.record(1.5, 2.0)
+    assert m.rate(2.0, 1.0) == pytest.approx(0.8)
+    assert p.HeatUpModel.from_dict(m.as_dict()).rate(2.0, 1.0) == pytest.approx(0.8)
+
+
+def test_warm_up_tracker_measures_episode():
+    tr = p.WarmUpTracker()
+    assert tr.update(0, 17.0, 20.0, 5.0, True) is None
+    res = None
+    for i in range(1, 400):
+        room = 17.0 + i * 30 / 3600 * 1.2  # 1.2 °C/h
+        res = tr.update(i * 30.0, round(room, 2), 20.0, 5.0, True)
+        if res:
+            break
+    assert res is not None
+    assert res[0] == pytest.approx(1.2, abs=0.05)
+
+
+def test_warm_up_tracker_interrupted_by_target_change():
+    tr = p.WarmUpTracker()
+    tr.update(0, 17.0, 20.0, 5.0, True)
+    assert tr.update(600, 17.5, 18.0, 5.0, True) is None
+    assert tr.start_time is None
+
+
+def test_haversine():
+    assert p.haversine_km(41.9, 12.5, 41.9, 12.5) == 0
+    assert p.haversine_km(41.9028, 12.4964, 41.7350, 12.2850) == pytest.approx(25.9, abs=0.5)
+
+
+def test_override_set_while_away_beats_away():
+    c = cfg(presence_enabled=True)
+    gone = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(hours=2))
+    ov = p.Override(21.0, NOW + timedelta(hours=1), created=NOW - timedelta(minutes=5))
+    d = resolve(c, schedule=p.ScheduleState(on=True), presence=gone, override=ov)
+    assert d.reason == p.TargetReason.OVERRIDE and d.target == 21.0
+
+
+def test_override_set_while_home_dropped_when_house_empties():
+    c = cfg(presence_enabled=True, away_delay_min=15)
+    ov = p.Override(22.0, NOW + timedelta(hours=3), created=NOW - timedelta(hours=1))
+    left = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(minutes=30))
+    d = resolve(c, schedule=p.ScheduleState(on=True), presence=left, override=ov)
+    assert d.reason == p.TargetReason.AWAY
+    # within the away delay the override still holds
+    recent = p.PresenceSnapshot(anyone_home=False, empty_since=NOW - timedelta(minutes=5))
+    assert resolve(c, schedule=p.ScheduleState(on=True), presence=recent, override=ov).reason == p.TargetReason.OVERRIDE

@@ -39,6 +39,28 @@ CONF_PRESET_ECO: Final = "preset_eco"
 CONF_PRESET_SLEEP: Final = "preset_sleep"
 CONF_PRESET_AWAY: Final = "preset_away"
 
+# schedule / optimum start
+CONF_SCHEDULE_ENABLED: Final = "schedule_enabled"
+CONF_SCHEDULE_ENTITY: Final = "schedule_entity"
+CONF_OVERRIDE_UNTIL_EVENT: Final = "override_until_next_event"
+CONF_OVERRIDE_HOURS: Final = "override_hours"
+CONF_PREHEAT_ENABLED: Final = "preheat_enabled"
+CONF_PREHEAT_MAX_LEAD: Final = "preheat_max_lead_min"
+CONF_PREHEAT_MARGIN: Final = "preheat_margin_min"
+CONF_DEFAULT_HEAT_RATE: Final = "default_heat_rate"
+
+# presence / arrival
+CONF_PRESENCE_ENABLED: Final = "presence_enabled"
+CONF_PERSONS: Final = "persons"
+CONF_AWAY_DELAY: Final = "away_delay_min"
+CONF_PRESENCE_IN_HEAT: Final = "presence_in_heat_mode"
+CONF_ARRIVAL_ENABLED: Final = "arrival_enabled"
+CONF_ARRIVAL_MAX_KM: Final = "arrival_max_distance_km"
+CONF_ARRIVAL_MIN_SPEED: Final = "arrival_min_speed_kmh"
+CONF_ARRIVAL_MARGIN: Final = "arrival_margin_min"
+
+OPTIONAL_ENTITY_KEYS: Final = (CONF_SCHEDULE_ENTITY, CONF_PERSONS)
+
 DEFAULTS: Final = {
     CONF_EMITTER: EMITTER_RADIATORS,
     CONF_DESIGN_OUTDOOR: 0.0,
@@ -61,10 +83,25 @@ DEFAULTS: Final = {
     CONF_PRESET_ECO: 19.0,
     CONF_PRESET_SLEEP: 18.0,
     CONF_PRESET_AWAY: 16.0,
+    CONF_SCHEDULE_ENABLED: False,
+    CONF_OVERRIDE_UNTIL_EVENT: True,
+    CONF_OVERRIDE_HOURS: 4.0,
+    CONF_PREHEAT_ENABLED: False,
+    CONF_PREHEAT_MAX_LEAD: 180.0,
+    CONF_PREHEAT_MARGIN: 10.0,
+    CONF_DEFAULT_HEAT_RATE: 1.0,
+    CONF_PRESENCE_ENABLED: False,
+    CONF_AWAY_DELAY: 15.0,
+    CONF_PRESENCE_IN_HEAT: False,
+    CONF_ARRIVAL_ENABLED: False,
+    CONF_ARRIVAL_MAX_KM: 30.0,
+    CONF_ARRIVAL_MIN_SPEED: 10.0,
+    CONF_ARRIVAL_MARGIN: 10.0,
 }
 
 CONTROL_INTERVAL_S: Final = 30
 STORE_VERSION: Final = 1
+PERSON_STALE_S: Final = 3600
 STORE_SAVE_INTERVAL_S: Final = 600
 ROOM_SENSOR_STALE_S: Final = 3 * 3600
 FEEDBACK_RESEND_S: Final = 120

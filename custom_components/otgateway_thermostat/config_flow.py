@@ -7,23 +7,33 @@ import json
 from typing import Any
 
 import voluptuous as vol
-
 from homeassistant.components import mqtt
-from homeassistant.config_entries import ConfigEntry, ConfigFlow, ConfigFlowResult, OptionsFlow
+from homeassistant.config_entries import (
+    ConfigEntry,
+    ConfigFlow,
+    ConfigFlowResult,
+    OptionsFlow,
+)
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
 from .const import (
+    CONF_ARRIVAL_ENABLED,
+    CONF_ARRIVAL_MARGIN,
+    CONF_ARRIVAL_MAX_KM,
+    CONF_ARRIVAL_MIN_SPEED,
+    CONF_AWAY_DELAY,
     CONF_BOILER_MAX_KW,
     CONF_BOILER_MIN_KW,
     CONF_CYCLE_PERIOD,
+    CONF_DEFAULT_HEAT_RATE,
     CONF_DESIGN_FLOW,
     CONF_DESIGN_OUTDOOR,
     CONF_EMITTER,
+    CONF_HORIZON,
     CONF_INDOOR_SENSOR,
     CONF_KP,
     CONF_LEARNING,
-    CONF_HORIZON,
     CONF_LOW_LOAD,
     CONF_MAX_BOOST,
     CONF_MAX_FLOW,
@@ -32,16 +42,27 @@ from .const import (
     CONF_MIN_ON,
     CONF_MODULATION_SENSOR,
     CONF_OUTDOOR_SENSOR,
+    CONF_OVERRIDE_HOURS,
+    CONF_OVERRIDE_UNTIL_EVENT,
+    CONF_PERSONS,
     CONF_PREFIX,
+    CONF_PREHEAT_ENABLED,
+    CONF_PREHEAT_MARGIN,
+    CONF_PREHEAT_MAX_LEAD,
+    CONF_PRESENCE_ENABLED,
+    CONF_PRESENCE_IN_HEAT,
     CONF_PRESET_AWAY,
     CONF_PRESET_COMFORT,
     CONF_PRESET_ECO,
     CONF_PRESET_SLEEP,
+    CONF_SCHEDULE_ENABLED,
+    CONF_SCHEDULE_ENTITY,
     CONF_TI,
     DEFAULTS,
     DOMAIN,
     EMITTER_RADIATORS,
     EMITTER_UNDERFLOOR,
+    OPTIONAL_ENTITY_KEYS,
 )
 
 PROBE_TIMEOUT_S = 8
@@ -58,6 +79,10 @@ TEMP_SENSOR = selector.EntitySelector(
     selector.EntitySelectorConfig(domain="sensor", device_class="temperature")
 )
 OUTDOOR_SENSOR = selector.EntitySelector(selector.EntitySelectorConfig(domain=["sensor", "weather"]))
+SCHEDULE_ENTITY = selector.EntitySelector(
+    selector.EntitySelectorConfig(domain=["schedule", "input_boolean", "binary_sensor", "switch"])
+)
+PERSONS = selector.EntitySelector(selector.EntitySelectorConfig(domain="person", multiple=True))
 EMITTER = selector.SelectSelector(
     selector.SelectSelectorConfig(
         options=[EMITTER_RADIATORS, EMITTER_UNDERFLOOR],
@@ -135,17 +160,31 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
 
 
 class OTGThermostatOptionsFlow(OptionsFlow):
-    """Tune the controller."""
+    """Options in sections: every feature has its own on/off flag and values."""
+
+    def _current(self, key: str) -> Any:
+        entry = self.config_entry
+        return entry.options.get(key, entry.data.get(key, DEFAULTS.get(key)))
+
+    def _form(self, step_id: str, schema: vol.Schema, errors: dict[str, str] | None = None) -> ConfigFlowResult:
+        suggested = {k.schema: self._current(k.schema) for k in schema.schema}
+        suggested = {k: v for k, v in suggested.items() if v is not None}
+        return self.async_show_form(
+            step_id=step_id, data_schema=self.add_suggested_values_to_schema(schema, suggested), errors=errors or {}
+        )
+
+    def _save(self, user_input: dict[str, Any], schema: vol.Schema) -> ConfigFlowResult:
+        options = {**self.config_entry.options, **user_input}
+        for key in schema.schema:
+            name = key.schema
+            if name in OPTIONAL_ENTITY_KEYS and name not in user_input:
+                options.pop(name, None)  # field cleared by the user
+        return self.async_create_entry(data=options)
 
     async def async_step_init(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
-        if user_input is not None:
-            return self.async_create_entry(data=user_input)
+        return self.async_show_menu(step_id="init", menu_options=["control", "temperatures", "schedule", "presence"])
 
-        entry = self.config_entry
-
-        def current(key: str) -> Any:
-            return entry.options.get(key, entry.data.get(key, DEFAULTS.get(key)))
-
+    async def async_step_control(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         schema = vol.Schema(
             {
                 vol.Required(CONF_OUTDOOR_SENSOR): OUTDOOR_SENSOR,
@@ -166,12 +205,63 @@ class OTGThermostatOptionsFlow(OptionsFlow):
                 vol.Required(CONF_MODULATION_SENSOR): selector.TextSelector(),
                 vol.Required(CONF_BOILER_MIN_KW): _num(0.5, 30, 0.1, "kW"),
                 vol.Required(CONF_BOILER_MAX_KW): _num(1, 100, 0.5, "kW"),
+            }
+        )
+        if user_input is not None:
+            return self._save(user_input, schema)
+        return self._form("control", schema)
+
+    async def async_step_temperatures(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {
                 vol.Required(CONF_PRESET_COMFORT): _num(10, 28, 0.5, "°C"),
                 vol.Required(CONF_PRESET_ECO): _num(10, 28, 0.5, "°C"),
                 vol.Required(CONF_PRESET_SLEEP): _num(10, 28, 0.5, "°C"),
                 vol.Required(CONF_PRESET_AWAY): _num(5, 25, 0.5, "°C"),
             }
         )
-        suggested = {key.schema: current(key.schema) for key in schema.schema}
-        suggested = {k: v for k, v in suggested.items() if v is not None}
-        return self.async_show_form(step_id="init", data_schema=self.add_suggested_values_to_schema(schema, suggested))
+        if user_input is not None:
+            return self._save(user_input, schema)
+        return self._form("temperatures", schema)
+
+    async def async_step_schedule(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_SCHEDULE_ENABLED): selector.BooleanSelector(),
+                vol.Optional(CONF_SCHEDULE_ENTITY): SCHEDULE_ENTITY,
+                vol.Required(CONF_OVERRIDE_UNTIL_EVENT): selector.BooleanSelector(),
+                vol.Required(CONF_OVERRIDE_HOURS): _num(0, 48, 0.5, "h"),
+                vol.Required(CONF_PREHEAT_ENABLED): selector.BooleanSelector(),
+                vol.Required(CONF_PREHEAT_MAX_LEAD): _num(15, 480, 5, "min"),
+                vol.Required(CONF_PREHEAT_MARGIN): _num(0, 120, 5, "min"),
+                vol.Required(CONF_DEFAULT_HEAT_RATE): _num(0.1, 5, 0.1, "°C/h"),
+            }
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_SCHEDULE_ENABLED) and not user_input.get(CONF_SCHEDULE_ENTITY):
+                errors[CONF_SCHEDULE_ENTITY] = "schedule_entity_required"
+            else:
+                return self._save(user_input, schema)
+        return self._form("schedule", schema, errors)
+
+    async def async_step_presence(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        schema = vol.Schema(
+            {
+                vol.Required(CONF_PRESENCE_ENABLED): selector.BooleanSelector(),
+                vol.Optional(CONF_PERSONS): PERSONS,
+                vol.Required(CONF_AWAY_DELAY): _num(0, 240, 1, "min"),
+                vol.Required(CONF_PRESENCE_IN_HEAT): selector.BooleanSelector(),
+                vol.Required(CONF_ARRIVAL_ENABLED): selector.BooleanSelector(),
+                vol.Required(CONF_ARRIVAL_MAX_KM): _num(1, 300, 1, "km"),
+                vol.Required(CONF_ARRIVAL_MIN_SPEED): _num(2, 100, 1, "km/h"),
+                vol.Required(CONF_ARRIVAL_MARGIN): _num(0, 120, 5, "min"),
+            }
+        )
+        errors: dict[str, str] = {}
+        if user_input is not None:
+            if user_input.get(CONF_PRESENCE_ENABLED) and not user_input.get(CONF_PERSONS):
+                errors[CONF_PERSONS] = "persons_required"
+            else:
+                return self._save(user_input, schema)
+        return self._form("presence", schema, errors)

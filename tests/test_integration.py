@@ -8,7 +8,10 @@ from unittest.mock import patch
 from homeassistant import config_entries
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
-from pytest_homeassistant_custom_component.common import MockConfigEntry, async_fire_mqtt_message
+from pytest_homeassistant_custom_component.common import (
+    MockConfigEntry,
+    async_fire_mqtt_message,
+)
 
 from custom_components.otgateway_thermostat.const import DOMAIN
 
@@ -121,18 +124,141 @@ async def test_config_flow(hass: HomeAssistant, mqtt_mock) -> None:
     assert result["data"]["prefix"] == PREFIX
 
 
-async def test_options_flow(hass: HomeAssistant, mqtt_mock) -> None:
+async def test_options_menu_sections(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, mqtt_mock)
     result = await hass.config_entries.options.async_init(entry.entry_id)
+    assert result["type"] is FlowResultType.MENU
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "control"})
     assert result["type"] is FlowResultType.FORM
     user = {
-        "outdoor_sensor": "sensor.outdoor", "emitter": "radiators", "design_outdoor_temp": 0, "design_flow_temp": 58, "min_flow_temp": 0,
-        "max_flow_temp": 65, "low_load_enabled": True, "cycle_period_min": 45, "min_on_time_min": 12,
-        "min_off_time_min": 10, "learning_enabled": True, "kp": 4, "integral_time_min": 120, "max_boost": 20, "prediction_horizon_min": 0,
+        "outdoor_sensor": "sensor.outdoor", "emitter": "radiators", "design_outdoor_temp": 0, "design_flow_temp": 58,
+        "min_flow_temp": 0, "max_flow_temp": 65, "low_load_enabled": True, "cycle_period_min": 45,
+        "min_on_time_min": 12, "min_off_time_min": 10, "learning_enabled": True, "kp": 4,
+        "integral_time_min": 120, "max_boost": 20, "prediction_horizon_min": 0,
         "modulation_sensor": "modulation_level", "boiler_min_kw": 2.5, "boiler_max_kw": 20,
-        "preset_comfort": 21, "preset_eco": 19, "preset_sleep": 18, "preset_away": 16,
     }
     result = await hass.config_entries.options.async_configure(result["flow_id"], user)
     assert result["type"] is FlowResultType.CREATE_ENTRY
     await hass.async_block_till_done()
     assert hass.config_entries.async_get_entry(entry.entry_id).runtime_data.cfg.design_flow_temp == 58
+
+
+async def test_schedule_requires_entity(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "schedule"})
+    base = {"override_until_next_event": True, "override_hours": 4, "preheat_enabled": True,
+            "preheat_max_lead_min": 180, "preheat_margin_min": 10, "default_heat_rate": 1.0}
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {**base, "schedule_enabled": True})
+    assert result["errors"] == {"schedule_entity": "schedule_entity_required"}
+
+
+async def _setup_with(hass, mqtt_mock, options, room="19.0"):
+    hass.states.async_set("sensor.room", room, {"unit_of_measurement": "°C", "device_class": "temperature"})
+    hass.states.async_set("sensor.outdoor", "8", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options=options, unique_id=PREFIX)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(STATE), retain=True)
+    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(SETTINGS), retain=True)
+    await hass.async_block_till_done()
+    return entry
+
+
+async def test_schedule_auto_mode_and_override(hass: HomeAssistant, mqtt_mock) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    nxt = dt_util.utcnow() + timedelta(hours=2)
+    hass.states.async_set("schedule.home", "off", {"next_event": nxt.isoformat()})
+    entry = await _setup_with(hass, mqtt_mock, {
+        "schedule_enabled": True, "schedule_entity": "schedule.home",
+        "preset_comfort": 21.0, "preset_eco": 18.0,
+    })
+    t = entry.runtime_data
+    await t.async_step()
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.state == "auto"
+    assert "auto" in state.attributes["hvac_modes"]
+    assert state.attributes["temperature"] == 18.0
+    assert state.attributes["target_reason"] == "schedule_eco"
+
+    hass.states.async_set("schedule.home", "on", {"next_event": nxt.isoformat()})
+    await hass.async_block_till_done()
+    await t.async_step()
+    assert hass.states.get("climate.otgateway_smart_thermostat").attributes["temperature"] == 21.0
+
+    await hass.services.async_call("climate", "set_temperature",
+                                   {"entity_id": "climate.otgateway_smart_thermostat", "temperature": 22.5},
+                                   blocking=True)
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.attributes["target_reason"] == "override"
+    assert state.attributes["temperature"] == 22.5
+    assert dt_util.parse_datetime(state.attributes["override_until"]) == nxt.replace(microsecond=nxt.microsecond)
+    reason = hass.states.get("sensor.otgateway_smart_thermostat_target_reason")
+    assert reason.state == "override"
+
+
+async def test_preheat_starts_before_schedule(hass: HomeAssistant, mqtt_mock) -> None:
+    from datetime import timedelta
+
+    from homeassistant.util import dt as dt_util
+
+    # room 18, comfort 21, default rate 1 °C/h -> 3 h + 10 min margin; event in 2 h -> pre-heat now
+    hass.states.async_set("schedule.home", "off", {"next_event": (dt_util.utcnow() + timedelta(hours=2)).isoformat()})
+    entry = await _setup_with(hass, mqtt_mock, {
+        "schedule_enabled": True, "schedule_entity": "schedule.home", "preheat_enabled": True,
+        "preheat_max_lead_min": 240, "preset_comfort": 21.0, "preset_eco": 18.0,
+    }, room="18.0")
+    await entry.runtime_data.async_step()
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.attributes["target_reason"] == "preheat"
+    assert state.attributes["temperature"] == 21.0
+    assert hass.states.get("sensor.otgateway_smart_thermostat_next_pre_heat_start") is not None
+
+
+async def test_presence_away_and_arrival(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    from datetime import timedelta
+
+    hass.config.latitude, hass.config.longitude = 41.73, 12.28
+    hass.states.async_set("zone.home", "0", {"latitude": 41.73, "longitude": 12.28, "radius": 100})
+    hass.states.async_set("person.carlo", "not_home", {"latitude": 41.90, "longitude": 12.50})
+    entry = await _setup_with(hass, mqtt_mock, {
+        "presence_enabled": True, "persons": ["person.carlo"], "away_delay_min": 15,
+        "arrival_enabled": True, "arrival_max_distance_km": 40, "arrival_min_speed_kmh": 10,
+        "preset_away": 16.0,
+    }, room="19.5")
+    t = entry.runtime_data
+    await t.async_set_hvac_mode("auto")
+    assert t.reason == "manual"  # nobody home but the delay is not over yet
+
+    freezer.tick(timedelta(minutes=20))
+    hass.states.async_set("person.carlo", "not_home", {"latitude": 41.90, "longitude": 12.50, "gps_accuracy": 5})
+    await hass.async_block_till_done()
+    await t.async_step()
+    assert t.reason == "away" and t.target == 16.0
+
+    # heading home at ~50 km/h
+    lat, lon = 41.90, 12.50
+    for _ in range(6):
+        freezer.tick(timedelta(minutes=1))
+        lat -= 0.0065
+        lon -= 0.0082
+        hass.states.async_set("person.carlo", "not_home", {"latitude": lat, "longitude": lon})
+        await hass.async_block_till_done()
+    await t.async_step()
+    assert t.presence.eta_min is not None
+    assert t.reason == "arriving" and t.target == 20.0
+
+    hass.states.async_set("person.carlo", "home", {"latitude": 41.73, "longitude": 12.28})
+    await hass.async_block_till_done()
+    await t.async_step()
+    assert t.reason == "manual"
+
+    # auto with presence only (no schedule): a change is the new manual target, not an override
+    await hass.services.async_call("climate", "set_temperature",
+                                   {"entity_id": "climate.otgateway_smart_thermostat", "temperature": 21.0},
+                                   blocking=True)
+    assert t.manual_target == 21.0 and t.override is None and t.target == 21.0

@@ -1,75 +1,264 @@
 # OTGateway Smart Thermostat
 
-Termostato intelligente per Home Assistant che pilota una caldaia OpenTherm tramite **[OTGateway](https://github.com/Laxilef/OTGateway) (firmware Laxilef)** via MQTT.
+*[Leggi in italiano](README.it.md)*
 
-OTGateway resta il "trasporto" OpenTherm. Tutta la logica (curva climatica, correzione ambiente, autotaratura, gestione del basso carico) gira in Home Assistant e si configura da interfaccia, senza YAML.
+A self-learning, weather-compensated room thermostat for **Home Assistant** that drives an OpenTherm boiler through **[OTGateway](https://github.com/Laxilef/OTGateway)** (Laxilef firmware) over MQTT.
 
-## Cosa fa
+OTGateway stays the OpenTherm transport. Everything else runs in Home Assistant and is configured from the UI, with no YAML:
 
-- **Curva climatica fisica per radiatori o pavimento.** Mandata = ambiente + offset + pendenza × (ambiente − esterno)^(1/n), con n = 1,3 per i radiatori e 1,1 per il pavimento.
-- **Mandata dinamica predittiva.** Il componente calcola l'andamento della temperatura ambiente (°C/h, sugli ultimi 30 minuti) e prevede la temperatura tra 30 minuti (90 per il pavimento). La correzione agisce sulla temperatura *prevista*: se la stanza sta già salendo verso il target, la mandata scende in anticipo; se scende, sale prima che la stanza si raffreddi.
-- **Riscaldamento rapido verso il target.** Quando la stanza è lontana dal target (ad esempio al rientro dalla riduzione notturna), sulla curva viene aggiunta una spinta fino a +20 °C, che si riduce gradualmente man mano che la temperatura prevista si avvicina al target. Così la stanza si scalda in fretta e non supera il target.
-- **Integrale condizionato.** L'integrale lavora solo vicino al target e solo quando l'andamento della stanza non sta già chiudendo la differenza. Non si accumula durante il riscaldamento e non causa sovraelongazioni. Viene salvato tra un riavvio e l'altro.
-- **Protezione dalla sovratemperatura anche predittiva.** Il riscaldamento si ferma se la stanza è a target + 0,4 °C o se si prevede che ci arriverà, e riparte vicino al target.
-- **Autotaratura della curva.** Quando la stanza è stabile, la correzione integrale viene trasferita gradualmente su pendenza e offset (LMS normalizzato). Nel corso della stagione la curva impara la casa e l'integrale torna verso zero. I parametri appresi vengono salvati.
-- **Gestione del basso carico.** Se la mandata richiesta è sotto il minimo della caldaia (es. 40 °C), invece di lasciare che la caldaia si accenda e si spenga da sola, il componente fa cicli lunghi a tempo alla mandata minima. Il duty cycle è calcolato con la legge di emissione dei radiatori; i tempi minimi di accensione e pausa sono configurabili. Ogni fase dura quanto pianificato a partire dal momento in cui la caldaia commuta davvero.
-- **Mandata minima adattiva.** Se durante un ciclo la fiamma si spegne da sola (la caldaia va in isteresi), la mandata minima usata viene alzata di 1 °C; dopo più cicli puliti viene riabbassata.
-- **Meno scritture sulla flash.** Ogni modifica accettata da OTGateway viene scritta sulla sua flash. Il setpoint è intero e filtrato contro il rumore del sensore; cambia al massimo ogni 5 minuti (subito solo dopo un cambio di target) e i duplicati non vengono inviati. In simulazione sono 2–4 scritture all'ora.
-- **Sensore ambiente fermo.** Se il sensore della stanza non aggiorna da più di 3 ore, il controllo passa alla sola curva finché il sensore non torna.
-- **Stato sicuro in uscita.** Allo stop di Home Assistant o al riavvio dell'integrazione, la scheda viene lasciata con il riscaldamento acceso sul valore di curva, così la casa non resta senza caldo.
-- **Entità:** un termostato `climate` (modalità heat/off e preset comfort/eco/notte/fuori casa) e i sensori di modalità (incluso *riscaldamento rapido*), mandata richiesta e inviata, andamento e temperatura prevista della stanza, mandata minima stabile, duty cycle, potenza stimata in kW, accensioni nell'ultima ora, ΔT mandata-ritorno e parametri appresi. C'è anche un pulsante per azzerare l'apprendimento e un file di diagnostica scaricabile.
+- a heating curve that learns your house;
+- a flow temperature that follows the room;
+- long, regular burner cycles when the house needs less than the boiler minimum power;
+- schedules with optimum start;
+- presence, with pre-heating for your arrival.
 
-## Requisiti
+Each feature has its own on/off switch, and every value can be changed.
 
-- Home Assistant 2025.2 o successivo, con l'integrazione **MQTT** configurata.
-- OTGateway con MQTT attivo sullo stesso broker.
-- Un sensore di temperatura ambiente e una temperatura esterna (sensore oppure entità `weather.*`).
+> **Status:** 0.3.0, used on a Riello Residence HM 25 KIS. Simulated and unit-tested (see [Development](#development)). Feedback from other boilers is welcome.
 
-## Installazione (HACS)
+---
 
-1. HACS → menu ⋮ → **Repository personalizzati** → aggiungi `https://github.com/Warezzo/OT-HA` con categoria **Integration**.
-2. Installa **OTGateway Smart Thermostat** e riavvia Home Assistant.
-3. Impostazioni → Dispositivi e servizi → **Aggiungi integrazione** → *OTGateway Smart Thermostat*.
+## Contents
 
-Durante la configurazione ti vengono chiesti:
+- [Features](#features)
+- [How it works](#how-it-works)
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [Modes and priorities](#modes-and-priorities)
+- [Entities](#entities)
+- [Migrating existing automations](#migrating-existing-automations)
+- [Boiler notes](#boiler-notes)
+- [Safety and limitations](#safety-and-limitations)
+- [Troubleshooting](#troubleshooting)
+- [Development](#development)
 
-| Campo | Note |
+## Features
+
+**Boiler control**
+
+| Feature | What it does | Can be disabled |
+|---|---|---|
+| Weather-compensated curve | Physical radiator curve `flow = target + offset + gain·(target − outdoor)^(1/n)`, with n = 1.3 for radiators and 1.1 for underfloor | — |
+| Self-tuning curve | Moves the long-term correction into the curve's gain and offset while the room is stable, so the curve learns the house over the season | ✓ |
+| Predictive dynamic flow | Room trend in °C/h and predicted room temperature. The flow drops early while the room is already climbing and rises early when it falls | horizon configurable |
+| Smooth warm-up | Up to +20 °C above the curve when the room is far below target, tapering as the predicted gap closes, with no overshoot | max boost = 0 |
+| Overshoot protection | Stops heating at target + 0.4 °C, or when the room is predicted to get there | — |
+| Low-load cycling | Below the boiler minimum flow it runs long time-proportional cycles (duty from the radiator heat-emission law) instead of letting the boiler short-cycle | ✓ |
+| Adaptive minimum flow | Raises the low-load flow by 1 °C when the boiler stops by itself during a cycle, and lowers it again after clean cycles | — |
+| Minimum on/off times | Configurable. Every phase starts when the boiler actually switches | ✓ (values) |
+| Flash-friendly writes | Integer setpoint, filtered against sensor noise, at most one change every 5 min (immediate only after a target change), no duplicates | — |
+
+**Planning**
+
+| Feature | What it does | Can be disabled |
+|---|---|---|
+| Schedule | Comfort inside the periods of a Home Assistant **Schedule** helper, eco outside | ✓ |
+| Optimum start (pre-heat) | Starts before the comfort period so the room is warm on time. The lead time comes from the heat-up rate the house really achieves, learned per outdoor-temperature band | ✓ |
+| Temporary override | In auto mode with a schedule, a manual temperature or preset lasts until the next schedule change, or a set number of hours. It wins over *away* when set while away | ✓ |
+| Presence | Away temperature after a delay when nobody is home. Optional in manual mode | ✓ |
+| Arrival pre-heat (geofencing) | Heats again when someone is **heading home** and the estimated arrival time is shorter than the time the house needs to warm up. A person stopped or moving slowly near home does not trigger it | ✓ |
+
+**Monitoring**
+
+| Feature | What it does |
 |---|---|
-| Prefisso MQTT | Il campo *Prefisso* della pagina MQTT di OTGateway (di default `otgateway_<chipid>`). |
-| Sensore ambiente | La stanza di riferimento. |
-| Temperatura esterna | Un sensore oppure `weather.forecast_home`. |
-| Terminali | Radiatori o pavimento. |
-| Esterna di progetto / mandata di progetto | È solo il punto di partenza della curva (Roma: circa 0 °C / 55–60 °C). Poi la curva viene appresa. |
+| Sensors | Target reason, effective target, flow setpoint and requested flow, room trend and prediction, duty cycle, estimated boiler power (kW), burner starts in the last hour, flow–return ΔT, learned parameters |
+| Diagnostics | Downloadable file with the gateway data, the controller state and the planner state |
+| Safe stop | When Home Assistant stops in an orderly way, the gateway is left heating on the plain curve value |
 
-Al primo avvio l'integrazione **disattiva curva (equitherm), PID e turbo di OTGateway**: da quel momento il "target" della scheda è il setpoint di mandata deciso da Home Assistant.
+## How it works
 
-## Automazioni esistenti
+```mermaid
+flowchart LR
+  subgraph HA[Home Assistant]
+    S[Schedule helper] --> P
+    PR[person.* GPS] --> P
+    P[Planner<br/>schedule · pre-heat · presence · arrival · override] -->|room target| C
+    R[Room sensor] --> C
+    O[Outdoor / weather] --> C
+    C[Controller<br/>curve + prediction + PI + warm-up<br/>low-load cycles · self-tuning] -->|enable + flow setpoint| H[MQTT hub]
+  end
+  H <-->|settings/set · state · sensors| G[OTGateway] <-->|OpenTherm| B[Boiler]
+```
 
-Le automazioni che accendono o spengono direttamente lo switch del riscaldamento di OTGateway o ne cambiano il target vanno **spostate sull'entità climate** (`climate.turn_on`/`turn_off`, `climate.set_temperature`, `climate.set_preset_mode`). Altrimenti l'integrazione ripristina i propri valori entro circa 2 minuti.
+A step runs every 30 seconds and whenever an input changes:
 
-Le automazioni che leggono i sensori della scheda o che le inviano la temperatura interna/esterna non creano conflitti.
+1. The **planner** picks the room target and the reason for it (schedule, pre-heat, override, away, arriving…).
+2. The **controller** computes the flow temperature: curve, plus a proportional term on the *predicted* room error, plus a conditional integral and the warm-up boost. It then decides whether to modulate or to run low-load cycles.
+3. The **hub** sends `heating.enabled` and `heating.target` to `PREFIX/settings/set`. OTGateway's own equitherm, PID and turbo are disabled, so its target is the flow setpoint.
 
-## Opzioni (Configura)
+The detailed algorithms are in [docs/architecture.md](docs/architecture.md).
 
-Mandata minima (0 = letta dalla caldaia) e massima, cicli a basso carico (periodo, accensione minima, pausa minima), autotaratura on/off, guadagno e tempo integrale della correzione ambiente, spinta massima in riscaldamento rapido, orizzonte di previsione, nome del sensore di modulazione (`modulation_level`), potenza minima e massima della caldaia per la stima in kW, temperature dei preset.
+## Requirements
 
-## Note per Riello Residence HM
+- Home Assistant **2025.2** or newer, with the **MQTT** integration set up.
+- **OTGateway** (Laxilef firmware) with MQTT enabled on the same broker.
+- A room temperature sensor and an outdoor temperature (a sensor, or a `weather.*` entity).
+- Optional: a **Schedule** helper, and `person.*` entities. Arrival pre-heat needs GPS coordinates, for example from the Companion app.
 
-- Con i parametri di fabbrica la mandata minima in alta temperatura è 40 °C (P417): è il minimo che l'integrazione legge dalla caldaia. Abbassando P417 (es. 30 °C) il controllo può scendere di più prima di passare ai cicli a basso carico.
-- La caldaia ignora la modulazione massima (ID 14) e non comunica potenza e modulazione minima (ID 15): per questo nelle opzioni ci sono i campi potenza minima e massima (2,5 / 20 kW per il 25 KIS).
-- Il circolatore (P405) e l'antiriciclo (P410) restano parametri da impostare sulla caldaia.
+## Installation
 
-## Limiti
+### HACS (custom repository)
 
-- Se Home Assistant si blocca senza un arresto ordinato, OTGateway mantiene l'ultimo comando ricevuto (che può essere la pausa di un ciclo a basso carico). Conviene quindi un'automazione o un watchdog che segnali Home Assistant non raggiungibile.
-- Una sola zona (una stanza di riferimento).
+1. HACS → ⋮ → **Custom repositories** → add `https://github.com/Warezzo/OT-HA`, category **Integration**.
+2. Install **OTGateway Smart Thermostat** and restart Home Assistant.
 
-## Sviluppo
+### Manual
+
+Copy `custom_components/otgateway_thermostat` into `config/custom_components/` and restart Home Assistant.
+
+### Add the integration
+
+Go to **Settings → Devices & services → Add integration → OTGateway Smart Thermostat**.
+
+| Field | Notes |
+|---|---|
+| OTGateway MQTT prefix | The *Prefix* field of the gateway MQTT page. Default `otgateway_` followed by the chip ID |
+| Room temperature sensor | The reference room |
+| Outdoor temperature | A sensor or `weather.forecast_home` |
+| Heat emitters | Radiators or underfloor |
+| Design outdoor / design flow temperature | Only the starting point of the curve, which is then learned. Example for Rome: 0 °C / 55 °C |
+
+The integration checks that the gateway publishes on `PREFIX/state` before creating the entry.
+
+## Configuration
+
+Open **Configure** on the integration. The options are grouped in four sections.
+
+### Boiler and control
+
+| Option | Default | Notes |
+|---|---|---|
+| Minimum flow setpoint | 0 = from boiler | Lowest flow the boiler accepts (OpenTherm ID 49) |
+| Maximum flow setpoint | 65 °C | |
+| Low-load cycling | on | |
+| Low-load cycle period | 45 min | Length of one on+off cycle |
+| Minimum burner on time / minimum pause | 12 / 10 min | Respected in every mode |
+| Self-tuning of the curve | on | |
+| Room correction gain | 4 | °C of flow per °C of room error |
+| Integral time | 120 min | |
+| Maximum warm-up boost | 20 °C | 0 disables the boost |
+| Prediction horizon | 0 = auto | Auto is 30 min for radiators, 90 min for underfloor |
+| Modulation sensor name | `modulation_level` | Last part of `PREFIX/sensors/NAME` |
+| Boiler min / max power | 2.5 / 20 kW | Only used for the kW estimate |
+
+### Temperatures
+
+Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 16 °C.
+
+### Schedule and pre-heat
+
+| Option | Default | Notes |
+|---|---|---|
+| Use a schedule | off | |
+| Schedule entity | — | A **Schedule** helper (needed for pre-heat), or any on/off entity |
+| Manual changes last until the next schedule change | on | |
+| Otherwise, manual changes last | 4 h | 0 = until changed again |
+| Pre-heat (optimum start) | off | |
+| Maximum pre-heat lead | 180 min | Raise it for slow houses |
+| Extra margin | 10 min | |
+| Heat-up rate until learned | 1.0 °C/h | Replaced by the learned value |
+
+### Presence and arrival
+
+| Option | Default | Notes |
+|---|---|---|
+| Use presence | off | |
+| People | — | `person.*` entities |
+| Away after | 15 min | Avoids switching to away for short trips |
+| Apply presence also in manual mode | off | |
+| Heat up for arrival (geofencing) | off | Needs GPS |
+| Consider arrivals within | 30 km | |
+| Minimum approach speed | 10 km/h | Below this a person is not considered to be heading home |
+| Arrival margin | 10 min | |
+
+## Modes and priorities
+
+The climate entity offers **heat** (manual), **off** and, when a schedule or presence is enabled, **auto**.
+
+The room target is chosen in this order (highest priority first):
+
+1. **Off**
+2. **Override**: auto mode with a schedule, after a manual temperature or preset change. An override set while someone was home is dropped when the house becomes empty; one set while away (for example from your phone on the way back) is kept
+3. **Away**: nobody home for longer than the delay, and nobody arriving
+4. **Arriving**: someone is heading home and the house needs at least that long to warm up
+5. **Schedule**: comfort or eco
+6. **Pre-heat**: comfort starts early before the next period
+7. **Manual**: heat mode
+
+In auto mode:
+- choosing the preset **none** cancels an override;
+- unknown presence (for example a phone without data) counts as *home*, so you never end up in a cold house by mistake.
+
+## Entities
+
+| Entity | Description |
+|---|---|
+| `climate.otgateway_smart_thermostat` | Thermostat. Attributes: reason, override, pre-heat start, presence, flow data, learned parameters |
+| Target reason | `manual`, `override`, `schedule_comfort`, `schedule_eco`, `preheat`, `away`, `arriving`, `off` |
+| Effective target | Room target currently applied |
+| Control mode | `warm_up`, `modulating`, `low_load_on`, `low_load_off`, `satisfied`, `no_sensor`, `off` |
+| Flow setpoint sent / requested flow / heating curve flow | °C |
+| Room temperature trend / predicted room temperature | °C/h, °C |
+| Duty cycle | % (low load) |
+| Estimated boiler power | kW, from the modulation and the min/max power |
+| Burner starts last hour | Heating starts only, DHW excluded |
+| Flow–return ΔT | °C |
+| Next pre-heat start | Timestamp. Only when pre-heat is enabled |
+| Arrival ETA | Minutes. Only when arrival is enabled |
+| Learned curve gain/offset, heat-up rate, minimum stable flow, integral | Diagnostics |
+| Reset learned curve | Button: resets the learned curve and heat-up rate |
+
+## Migrating existing automations
+
+At the first start the integration **disables OTGateway's equitherm, PID and turbo**. It then sets `heating.enabled` and `heating.target` itself, and re-sends them within about 2 minutes if something else changes them.
+
+- **Move to the climate entity** any automation that switches OTGateway heating or writes its target: use `climate.turn_on` / `turn_off`, `climate.set_temperature`, `climate.set_preset_mode` or `climate.set_hvac_mode: auto`.
+- **Replace presence automations** that set temperatures with the built-in presence and arrival options.
+- **Keep as they are** automations that only read gateway sensors, or that send the indoor or outdoor temperature to the gateway.
+
+## Boiler notes
+
+**Riello Residence HM (25/30/35 KIS)**
+- In high-temperature mode the minimum CH setpoint is 40 °C (parameter P417). Lowering P417, for example to 30 °C, lets the controller modulate longer before switching to low-load cycles.
+- The boiler rejects the maximum modulation (OpenTherm ID 14) and does not report capacity or minimum modulation (ID 15). Set the min/max power in the options: 2.5 / 20 kW for the 25 KIS.
+- The pump curve (P405) and the anti-cycle time (P410) are boiler parameters.
+
+Notes for other boilers are welcome as pull requests.
+
+## Safety and limitations
+
+- **Unexpected Home Assistant crash.** OTGateway keeps the last command, which may be the pause of a low-load cycle. Consider an external watchdog. An orderly stop or restart leaves the gateway heating on the curve.
+- **Single zone**, with one reference room.
+- **Arrival needs GPS.** Location updates from phones can be infrequent, so the arrival time estimate is only as good as those updates.
+- **Not a safety device.** Boiler protections (overheat, frost) stay in the boiler and in OTGateway.
+
+## Troubleshooting
+
+- **"No OTGateway data received"**: check the prefix, MQTT in the gateway and the broker, and that `PREFIX/state` contains JSON. MQTT Explorer helps.
+- **Power always 0 kW**: the boiler does not report modulation, or the sensor has a different name. Check `PREFIX/sensors/` in MQTT.
+- **Many burner starts per hour**: make sure low-load cycling is on, then increase the cycle period or the minimum on time.
+- **Diagnostics**: integration page → ⋮ → *Download diagnostics*. Attach the file to issues.
+- **Debug logs**:
+
+  ```yaml
+  logger:
+    logs:
+      custom_components.otgateway_thermostat: debug
+  ```
+
+## Development
 
 ```bash
 pip install pytest-homeassistant-custom-component
-pytest                       # test unitari e d'integrazione (MQTT simulato)
-python tests/simulation.py   # simulazione casa + radiatori + caldaia
+pytest                                     # unit + integration tests (mocked MQTT)
+python tests/simulation.py                 # house + radiators + boiler simulation
+python tests/simulation.py old_controller.py   # compare two controller versions with set-back
 ```
 
-Licenza MIT.
+The control logic (`controller.py`) and the planner (`planner.py`) have no Home Assistant dependency, so they can be tested and simulated on their own. CI runs hassfest and the tests on every push. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+MIT. Not affiliated with OTGateway, OpenTherm or any boiler manufacturer.

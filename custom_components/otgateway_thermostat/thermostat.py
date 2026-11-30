@@ -1,4 +1,4 @@
-"""Runtime object tying Home Assistant, the controller and the gateway together."""
+"""Runtime object tying Home Assistant, the planner, the controller and the gateway."""
 
 from __future__ import annotations
 
@@ -8,32 +8,45 @@ import time
 from collections import deque
 from collections.abc import Callable
 from dataclasses import asdict
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Optional
 
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import (
+    ATTR_LATITUDE,
+    ATTR_LONGITUDE,
     ATTR_TEMPERATURE,
     EVENT_HOMEASSISTANT_STOP,
+    STATE_HOME,
+    STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
 )
-from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.helpers.event import async_track_state_change_event, async_track_time_interval
+from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
+from homeassistant.helpers.event import (
+    async_track_state_change_event,
+    async_track_time_interval,
+)
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
 
 from .const import (
+    CONF_ARRIVAL_ENABLED,
+    CONF_ARRIVAL_MARGIN,
+    CONF_ARRIVAL_MAX_KM,
+    CONF_ARRIVAL_MIN_SPEED,
+    CONF_AWAY_DELAY,
     CONF_BOILER_MAX_KW,
     CONF_BOILER_MIN_KW,
     CONF_CYCLE_PERIOD,
+    CONF_DEFAULT_HEAT_RATE,
     CONF_DESIGN_FLOW,
     CONF_DESIGN_OUTDOOR,
     CONF_EMITTER,
+    CONF_HORIZON,
     CONF_INDOOR_SENSOR,
     CONF_KP,
     CONF_LEARNING,
-    CONF_HORIZON,
     CONF_LOW_LOAD,
     CONF_MAX_BOOST,
     CONF_MAX_FLOW,
@@ -42,33 +55,63 @@ from .const import (
     CONF_MIN_ON,
     CONF_MODULATION_SENSOR,
     CONF_OUTDOOR_SENSOR,
+    CONF_OVERRIDE_HOURS,
+    CONF_OVERRIDE_UNTIL_EVENT,
+    CONF_PERSONS,
     CONF_PREFIX,
+    CONF_PREHEAT_ENABLED,
+    CONF_PREHEAT_MARGIN,
+    CONF_PREHEAT_MAX_LEAD,
+    CONF_PRESENCE_ENABLED,
+    CONF_PRESENCE_IN_HEAT,
     CONF_PRESET_AWAY,
     CONF_PRESET_COMFORT,
     CONF_PRESET_ECO,
     CONF_PRESET_SLEEP,
+    CONF_SCHEDULE_ENABLED,
+    CONF_SCHEDULE_ENTITY,
     CONF_TI,
     CONTROL_INTERVAL_S,
     DEFAULTS,
     DOMAIN,
     EMITTER_EXPONENT,
     EMITTER_UNDERFLOOR,
+    PERSON_STALE_S,
     ROOM_SENSOR_STALE_S,
     STORE_SAVE_INTERVAL_S,
     STORE_VERSION,
 )
 from .controller import (
     ControlInput,
+    ControllerConfig,
     ControlMode,
     ControlOutput,
-    ControllerConfig,
     HeatingController,
     LearnedParams,
     curve_flow,
 )
 from .hub import OTGatewayHub
+from .planner import (
+    Decision,
+    HeatUpModel,
+    Override,
+    PersonTracker,
+    PlannerConfig,
+    PresenceSnapshot,
+    ScheduleState,
+    TargetReason,
+    WarmUpTracker,
+    haversine_km,
+    override_until,
+    presence_snapshot,
+    resolve,
+)
 
 _LOGGER = logging.getLogger(__name__)
+
+HVAC_OFF = "off"
+HVAC_HEAT = "heat"
+HVAC_AUTO = "auto"
 
 PRESET_KEYS = {
     "comfort": CONF_PRESET_COMFORT,
@@ -110,6 +153,34 @@ def build_config(entry: ConfigEntry) -> ControllerConfig:
     )
 
 
+def build_planner_config(entry: ConfigEntry) -> PlannerConfig:
+    def f(key: str) -> float:
+        return float(entry_value(entry, key))
+
+    def b(key: str) -> bool:
+        return bool(entry_value(entry, key))
+
+    return PlannerConfig(
+        schedule_enabled=b(CONF_SCHEDULE_ENABLED) and bool(entry_value(entry, CONF_SCHEDULE_ENTITY)),
+        comfort_temp=f(CONF_PRESET_COMFORT),
+        eco_temp=f(CONF_PRESET_ECO),
+        preheat_enabled=b(CONF_PREHEAT_ENABLED),
+        preheat_max_lead_min=f(CONF_PREHEAT_MAX_LEAD),
+        preheat_margin_min=f(CONF_PREHEAT_MARGIN),
+        default_heat_rate=f(CONF_DEFAULT_HEAT_RATE),
+        override_until_next_event=b(CONF_OVERRIDE_UNTIL_EVENT),
+        override_hours=f(CONF_OVERRIDE_HOURS),
+        presence_enabled=b(CONF_PRESENCE_ENABLED) and bool(entry_value(entry, CONF_PERSONS)),
+        presence_in_heat_mode=b(CONF_PRESENCE_IN_HEAT),
+        away_temp=f(CONF_PRESET_AWAY),
+        away_delay_min=f(CONF_AWAY_DELAY),
+        arrival_enabled=b(CONF_ARRIVAL_ENABLED),
+        arrival_max_distance_km=f(CONF_ARRIVAL_MAX_KM),
+        arrival_min_speed_kmh=f(CONF_ARRIVAL_MIN_SPEED),
+        arrival_margin_min=f(CONF_ARRIVAL_MARGIN),
+    )
+
+
 class SmartThermostat:
     """One instance per config entry."""
 
@@ -120,13 +191,32 @@ class SmartThermostat:
         self.outdoor_entity: Optional[str] = entry_value(entry, CONF_OUTDOOR_SENSOR) or None
         self.auto_min_flow = not entry_value(entry, CONF_MIN_FLOW)
         self.cfg = build_config(entry)
+        self.plan_cfg = build_planner_config(entry)
+        self.schedule_entity: Optional[str] = (
+            entry_value(entry, CONF_SCHEDULE_ENTITY) if self.plan_cfg.schedule_enabled else None
+        )
+        self.person_entities: list[str] = (
+            list(entry_value(entry, CONF_PERSONS) or []) if self.plan_cfg.presence_enabled else []
+        )
         self.controller = HeatingController(self.cfg)
         self.hub = OTGatewayHub(hass, entry.data[CONF_PREFIX], entry_value(entry, CONF_MODULATION_SENSOR))
         self._store: Store[dict[str, Any]] = Store(hass, STORE_VERSION, f"{DOMAIN}.{entry.entry_id}")
 
-        self.hvac_on: bool = True
-        self.target: float = 20.0
+        # user intent (restored by the climate entity)
+        self.hvac_mode: str = HVAC_AUTO if self.auto_available else HVAC_HEAT
+        self.manual_target: float = 20.0
+        self.override: Optional[Override] = None
         self.preset: Optional[str] = None
+
+        # planner state
+        self.heat_model = HeatUpModel()
+        self._warm_up = WarmUpTracker()
+        self._persons: dict[str, PersonTracker] = {e: PersonTracker() for e in self.person_entities}
+        self._empty_since: Optional[datetime] = None
+        self.presence: PresenceSnapshot = PresenceSnapshot(anyone_home=None)
+        self.decision: Optional[Decision] = None
+
+        # measurements / outputs
         self.room_temp: Optional[float] = None
         self.outdoor_temp: Optional[float] = None
         self.output: Optional[ControlOutput] = None
@@ -135,37 +225,62 @@ class SmartThermostat:
         self._listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._last_save = time.monotonic()
-        self._saved_params: Optional[dict[str, Any]] = None
+        self._saved: Optional[dict[str, Any]] = None
         self._flame_starts: deque[float] = deque()
         self._last_flame: Optional[bool] = None
         self._last_step = 0.0
         self._took_control = False
         self._lock = asyncio.Lock()
 
+    # ----------------------------------------------------------- properties
+    @property
+    def auto_available(self) -> bool:
+        return self.plan_cfg.schedule_enabled or self.plan_cfg.presence_enabled
+
+    @property
+    def target(self) -> Optional[float]:
+        """Effective room target (what the controller is chasing)."""
+        if self.decision is not None:
+            return self.decision.target
+        return self.manual_target if self.hvac_mode != HVAC_OFF else None
+
+    @property
+    def display_target(self) -> float:
+        target = self.target
+        return target if target is not None else self.manual_target
+
     # ------------------------------------------------------------- lifecycle
     async def async_start(self) -> None:
         stored = await self._store.async_load()
-        if stored and isinstance(stored.get("params"), dict):
-            try:
-                self.controller.params = LearnedParams(**stored["params"])
-                self.controller.params.clamp()
-            except TypeError:
-                _LOGGER.warning("Ignoring stored parameters with an unknown format")
+        if stored:
+            if isinstance(stored.get("params"), dict):
+                try:
+                    self.controller.params = LearnedParams(**stored["params"])
+                    self.controller.params.clamp()
+                except TypeError:
+                    _LOGGER.warning("Ignoring stored parameters with an unknown format")
             integral = stored.get("integral")
             if isinstance(integral, (int, float)):
                 limit = self.cfg.integral_limit
                 self.controller.state.integral = max(-limit, min(limit, float(integral)))
-            self._saved_params = self._snapshot()
+            self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
+            self._saved = self._snapshot()
 
         await self.hub.async_start()
         self._unsubs.append(self.hub.add_listener(self._on_hub))
-        entities = [self.indoor_entity] + ([self.outdoor_entity] if self.outdoor_entity else [])
-        self._unsubs.append(async_track_state_change_event(self.hass, entities, self._on_sensor_change))
+        watched = [self.indoor_entity]
+        if self.outdoor_entity:
+            watched.append(self.outdoor_entity)
+        if self.schedule_entity:
+            watched.append(self.schedule_entity)
+        watched.extend(self.person_entities)
+        self._unsubs.append(async_track_state_change_event(self.hass, watched, self._on_entity_change))
         self._unsubs.append(
             async_track_time_interval(self.hass, self._on_interval, timedelta(seconds=CONTROL_INTERVAL_S))
         )
         self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_ha_stop))
         self._read_sensors()
+        self._read_presence()
         self.started = True
 
     async def async_stop(self, fallback: bool = True) -> None:
@@ -184,13 +299,15 @@ class SmartThermostat:
     async def _async_fallback(self) -> None:
         """Leave the boiler in a safe, self-sufficient state when we stop.
 
-        Without Home Assistant nobody switches the low-load cycles, so the
-        gateway is left with heating enabled on the plain curve value.
+        Without Home Assistant nobody switches the low-load cycles, schedule
+        or presence, so the gateway is left with heating enabled on the
+        plain curve value for the current room target.
         """
-        if not self.hub.has_data or not self.hvac_on:
+        if not self.hub.has_data or self.hvac_mode == HVAC_OFF:
             return
+        target = self.target if self.target is not None else self.manual_target
         outdoor = self.outdoor_temp if self.outdoor_temp is not None else self.cfg.design_outdoor_temp + 10
-        value = curve_flow(self.target, outdoor, self.controller.params, self.cfg.emitter_exponent)
+        value = curve_flow(target, outdoor, self.controller.params, self.cfg.emitter_exponent)
         low, high = self._flow_limits()
         try:
             await self.hub.async_publish_settings(
@@ -226,14 +343,9 @@ class SmartThermostat:
         state = hass.states.get(entity_id)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
             return None
-        if stale_after_s is not None:
-            seen = getattr(state, "last_reported", None) or state.last_updated
-            if (dt_util.utcnow() - seen).total_seconds() > stale_after_s:
-                return None
-        if entity_id.startswith("weather."):
-            value = state.attributes.get(ATTR_TEMPERATURE)
-        else:
-            value = state.state
+        if stale_after_s is not None and _age_s(state) > stale_after_s:
+            return None
+        value = state.attributes.get(ATTR_TEMPERATURE) if entity_id.startswith("weather.") else state.state
         try:
             return float(value)
         except (TypeError, ValueError):
@@ -246,9 +358,64 @@ class SmartThermostat:
         if outdoor is not None:
             self.outdoor_temp = outdoor
 
+    def _schedule_state(self) -> ScheduleState:
+        if not self.schedule_entity:
+            return ScheduleState(on=None)
+        state = self.hass.states.get(self.schedule_entity)
+        if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            return ScheduleState(on=None)
+        next_event = state.attributes.get("next_event")
+        if isinstance(next_event, str):
+            next_event = dt_util.parse_datetime(next_event)
+        if isinstance(next_event, datetime) and next_event.tzinfo is None:
+            next_event = dt_util.as_utc(next_event)
+        return ScheduleState(
+            on=state.state == STATE_ON, next_event=next_event if isinstance(next_event, datetime) else None
+        )
+
+    def _home_coordinates(self) -> tuple[float, float]:
+        zone = self.hass.states.get("zone.home")
+        if zone is not None and ATTR_LATITUDE in zone.attributes:
+            return float(zone.attributes[ATTR_LATITUDE]), float(zone.attributes[ATTR_LONGITUDE])
+        return self.hass.config.latitude, self.hass.config.longitude
+
     @callback
-    def _on_sensor_change(self, _event: Event) -> None:
+    def _read_presence(self) -> None:
+        if not self._persons:
+            self.presence = PresenceSnapshot(anyone_home=None)
+            return
+        now = time.monotonic()
+        home_lat_lon = self._home_coordinates()
+        for entity_id, tracker in self._persons.items():
+            state = self.hass.states.get(entity_id)
+            home: Optional[bool]
+            distance: Optional[float] = None
+            if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN) or _age_s(state) > 7 * 86400:
+                home = None
+            else:
+                home = state.state == STATE_HOME
+                lat, lon = state.attributes.get(ATTR_LATITUDE), state.attributes.get(ATTR_LONGITUDE)
+                # any state other than "home" (not_home or another zone) means away
+                if not home and lat is not None and lon is not None and _age_s(state) <= PERSON_STALE_S:
+                    try:
+                        distance = haversine_km(float(lat), float(lon), *home_lat_lon)
+                    except (TypeError, ValueError):
+                        distance = None
+            tracker.update(now, home, distance)
+
+        states = [t.home for t in self._persons.values()]
+        anyone = True if any(states) else (False if states and all(s is False for s in states) else None)
+        if anyone is False:
+            if self._empty_since is None:
+                self._empty_since = dt_util.utcnow()
+        else:
+            self._empty_since = None
+        self.presence = presence_snapshot(self._persons, self._empty_since, self.plan_cfg)
+
+    @callback
+    def _on_entity_change(self, _event: Event) -> None:
         self._read_sensors()
+        self._read_presence()
         if time.monotonic() - self._last_step >= 10:
             self.hass.async_create_task(self.async_step())
 
@@ -268,28 +435,45 @@ class SmartThermostat:
         self._notify()
 
     async def _on_interval(self, _now: Any) -> None:
+        self._read_presence()
         await self.async_step()
 
     # -------------------------------------------------------------- commands
-    async def async_set_hvac(self, on: bool) -> None:
-        self.hvac_on = on
+    async def async_set_hvac_mode(self, mode: str) -> None:
+        if mode == HVAC_AUTO and not self.auto_available:
+            mode = HVAC_HEAT
+        self.hvac_mode = mode
+        self.override = None
         await self.async_step()
 
     async def async_set_target(self, target: float) -> None:
-        self.target = round(float(target), 1)
+        target = round(float(target), 1)
         self.preset = None
+        self._apply_manual(target)
         await self.async_step()
+
+    def _apply_manual(self, target: float) -> None:
+        """Heat mode, or auto without schedule: new manual target. Auto with schedule: override."""
+        if self.hvac_mode == HVAC_AUTO and self.plan_cfg.schedule_enabled:
+            now = dt_util.utcnow()
+            self.override = Override(target, override_until(now, self._schedule_state(), self.plan_cfg), now)
+        else:
+            self.override = None
+            self.manual_target = target
 
     async def async_set_preset(self, preset: Optional[str]) -> None:
         if preset and preset in PRESET_KEYS:
-            self.target = float(entry_value(self.entry, PRESET_KEYS[preset]))
             self.preset = preset
+            self._apply_manual(float(entry_value(self.entry, PRESET_KEYS[preset])))
         else:
             self.preset = None
+            if self.hvac_mode == HVAC_AUTO:
+                self.override = None  # back to the schedule
         await self.async_step()
 
     async def async_reset_learning(self) -> None:
         self.controller.reset_learning()
+        self.heat_model = HeatUpModel()
         await self._async_save(force=True)
         await self.async_step()
 
@@ -310,9 +494,28 @@ class SmartThermostat:
         async with self._lock:
             await self._async_step()
 
+    def _plan(self) -> Decision:
+        now = dt_util.utcnow()
+        if self.override is not None and self.override.until is not None and now >= self.override.until:
+            self.override = None
+            self.preset = None
+        return resolve(
+            now=now,
+            hvac=self.hvac_mode,
+            manual_target=self.manual_target,
+            override=self.override,
+            schedule=self._schedule_state(),
+            presence=self.presence,
+            room=self.room_temp,
+            outdoor=self.outdoor_temp,
+            model=self.heat_model,
+            cfg=self.plan_cfg,
+        )
+
     async def _async_step(self) -> None:
         self._last_step = time.monotonic()
         self._read_sensors()
+        self.decision = self._plan()
         if not self.hub.has_data:
             self._notify()
             return
@@ -323,21 +526,29 @@ class SmartThermostat:
                 await self.hub.async_take_control()
 
         low, high = self._flow_limits()
-        auto_min = low if self.auto_min_flow else None
+        target = self.decision.target
+        now_mono = time.monotonic()
         self.output = self.controller.step(
             ControlInput(
-                now=time.monotonic(),
-                enabled=self.hvac_on,
-                target=self.target,
+                now=now_mono,
+                enabled=target is not None,
+                target=target if target is not None else self.manual_target,
                 room_temp=self.room_temp,
                 outdoor_temp=self.outdoor_temp,
                 flow_temp=self.hub.flow_temp,
                 dhw_active=self.hub.dhw_active,
                 flame=self.hub.flame,
-                min_flow_temp=auto_min,
+                min_flow_temp=low if self.auto_min_flow else None,
                 max_flow_temp=high,
             )
         )
+        episode = self._warm_up.update(
+            now_mono, self.room_temp, target, self.outdoor_temp, self.output.heating_enabled
+        )
+        if episode is not None:
+            rate, outdoor = episode
+            self.heat_model.record(rate, outdoor)
+            _LOGGER.debug("Heat-up episode: %.2f °C/h at %s °C outdoor", rate, outdoor)
         await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint)
         await self._async_save()
         self._notify()
@@ -346,22 +557,31 @@ class SmartThermostat:
         return {
             "params": asdict(self.controller.params),
             "integral": round(self.controller.state.integral, 1),
+            "heat_up": self.heat_model.as_dict(),
         }
 
     async def _async_save(self, force: bool = False) -> None:
         data = self._snapshot()
-        if data == self._saved_params:
+        if data == self._saved:
             return
         if not force and time.monotonic() - self._last_save < STORE_SAVE_INTERVAL_S:
             return
         self._last_save = time.monotonic()
-        self._saved_params = data
+        self._saved = data
         await self._store.async_save(data)
 
     # --------------------------------------------------------------- outputs
     @property
     def mode(self) -> Optional[ControlMode]:
         return self.output.mode if self.output else None
+
+    @property
+    def reason(self) -> Optional[TargetReason]:
+        return self.decision.reason if self.decision else None
+
+    @property
+    def heat_up_rate(self) -> float:
+        return round(self.heat_model.rate(self.outdoor_temp, self.plan_cfg.default_heat_rate), 2)
 
     @property
     def starts_last_hour(self) -> int:
@@ -390,11 +610,18 @@ class SmartThermostat:
     def diagnostics(self) -> dict[str, Any]:
         return {
             "config": asdict(self.cfg),
+            "planner_config": asdict(self.plan_cfg),
             "params": asdict(self.controller.params),
-            "controller_state": asdict(self.controller.state),
+            "heat_up_model": self.heat_model.as_dict(),
+            "controller_state": {
+                k: v for k, v in asdict(self.controller.state).items() if not isinstance(v, deque)
+            },
             "output": asdict(self.output) if self.output else None,
-            "hvac_on": self.hvac_on,
-            "target": self.target,
+            "decision": asdict(self.decision) if self.decision else None,
+            "presence": asdict(self.presence),
+            "hvac_mode": self.hvac_mode,
+            "manual_target": self.manual_target,
+            "override": asdict(self.override) if self.override else None,
             "room_temp": self.room_temp,
             "outdoor_temp": self.outdoor_temp,
             "flow_limits": self._flow_limits(),
@@ -403,3 +630,8 @@ class SmartThermostat:
             "gateway_sensors": self.hub.sensors,
             "gateway_online": self.hub.online,
         }
+
+
+def _age_s(state: State) -> float:
+    seen = getattr(state, "last_reported", None) or state.last_updated
+    return (dt_util.utcnow() - seen).total_seconds()

@@ -31,7 +31,16 @@
   "options": {
     "step": {
       "init": {
-        "title": "Controller settings",
+        "title": "Settings",
+        "menu_options": {
+          "control": "Boiler and control",
+          "temperatures": "Temperatures",
+          "schedule": "Schedule and pre-heat",
+          "presence": "Presence and arrival"
+        }
+      },
+      "control": {
+        "title": "Boiler and control",
         "data": {
           "outdoor_sensor": "Outdoor temperature (sensor or weather)",
           "emitter": "Heat emitters",
@@ -49,10 +58,6 @@
           "modulation_sensor": "Gateway modulation sensor name",
           "boiler_min_kw": "Boiler minimum power",
           "boiler_max_kw": "Boiler maximum heating power",
-          "preset_comfort": "Comfort temperature",
-          "preset_eco": "Eco temperature",
-          "preset_sleep": "Sleep temperature",
-          "preset_away": "Away temperature",
           "max_boost": "Maximum warm-up boost",
           "prediction_horizon_min": "Prediction horizon (0 = auto)"
         },
@@ -63,7 +68,58 @@
           "max_boost": "°C added to the curve when the room is well below target; reduced as the room approaches it.",
           "prediction_horizon_min": "How far ahead the room temperature is projected from its trend. Automatic: 30 min radiators, 90 min underfloor."
         }
+      },
+      "temperatures": {
+        "title": "Temperatures",
+        "description": "Used by the schedule (comfort/eco), presence (away) and presets.",
+        "data": {
+          "preset_comfort": "Comfort (inside schedule)",
+          "preset_eco": "Eco (outside schedule)",
+          "preset_sleep": "Sleep temperature",
+          "preset_away": "Away (nobody home)"
+        }
+      },
+      "schedule": {
+        "title": "Schedule and pre-heat",
+        "description": "Create the time slots with a Schedule helper (Settings > Helpers). In the climate 'auto' mode the room target is comfort inside the schedule and eco outside.",
+        "data": {
+          "schedule_enabled": "Use a schedule",
+          "schedule_entity": "Schedule entity",
+          "override_until_next_event": "Manual changes last until the next schedule change",
+          "override_hours": "Otherwise, manual changes last (0 = forever)",
+          "preheat_enabled": "Pre-heat (optimum start)",
+          "preheat_max_lead_min": "Maximum pre-heat lead",
+          "preheat_margin_min": "Extra margin",
+          "default_heat_rate": "Heat-up rate until learned"
+        },
+        "data_description": {
+          "schedule_entity": "A schedule helper (gives the next start for pre-heat) or any on/off entity.",
+          "preheat_enabled": "Starts heating before the comfort period so the room is warm on time. The lead time is learned from the real heat-up rate of the house. Needs a Schedule helper.",
+          "default_heat_rate": "°C per hour the room gains while heating; replaced by the learned value after the first warm-ups."
+        }
+      },
+      "presence": {
+        "title": "Presence and arrival",
+        "description": "Uses person entities. When nobody is home the target becomes 'away'; when someone is heading home it heats in time for the arrival.",
+        "data": {
+          "presence_enabled": "Use presence",
+          "persons": "People",
+          "away_delay_min": "Away after",
+          "presence_in_heat_mode": "Apply presence also in manual (heat) mode",
+          "arrival_enabled": "Heat up for arrival (geofencing)",
+          "arrival_max_distance_km": "Consider arrivals within",
+          "arrival_min_speed_kmh": "Minimum approach speed",
+          "arrival_margin_min": "Arrival margin"
+        },
+        "data_description": {
+          "arrival_enabled": "Needs GPS coordinates (Companion app). Heating restarts when the estimated arrival time is shorter than the time the house needs to warm up. Parked or slowly moving people near home do not trigger it.",
+          "away_delay_min": "Avoids switching to away for short trips out."
+        }
       }
+    },
+    "error": {
+      "schedule_entity_required": "Select the schedule entity or disable the schedule.",
+      "persons_required": "Select at least one person or disable presence."
     }
   },
   "selector": {
@@ -80,7 +136,7 @@
         "state_attributes": {
           "preset_mode": {
             "state": {
-              "none": "Manual",
+              "none": "None (schedule / manual)",
               "comfort": "Comfort",
               "eco": "Eco",
               "sleep": "Sleep",
@@ -144,6 +200,31 @@
       },
       "floor_flow": {
         "name": "Minimum stable flow"
+      },
+      "target_reason": {
+        "name": "Target reason",
+        "state": {
+          "off": "Off",
+          "manual": "Manual",
+          "override": "Temporary override",
+          "schedule_comfort": "Schedule – comfort",
+          "schedule_eco": "Schedule – eco",
+          "preheat": "Pre-heat",
+          "away": "Away",
+          "arriving": "Arriving home"
+        }
+      },
+      "effective_target": {
+        "name": "Effective target"
+      },
+      "preheat_start": {
+        "name": "Next pre-heat start"
+      },
+      "heat_up_rate": {
+        "name": "Learned heat-up rate"
+      },
+      "arrival_eta": {
+        "name": "Arrival ETA"
       }
     },
     "button": {
