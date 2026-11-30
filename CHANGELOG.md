@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+### Fixed
+- **Low-load duty saturated around 80 %.** When the off phase was stretched to the minimum off time, the on phase was not stretched with it, so just below the floor the delivered heat was up to ~15 % short of what was planned (0.95 asked, 0.81 delivered). The on phase is now lengthened in proportion, and above about two cycle periods the boiler simply stays on.
+- **Entering low load with the burner on forced an off phase.** The running burner is now the on phase, counted from when heating was switched on.
+- **A long wait after hot water could still raise the floor.** A burner stop now counts as cycling only after the burner has relit for heating since the last hot water draw (the 10-minute guard stays).
+
 ### Tests
 - **New simulation model, not tied to one installation.** `tests/simulation.py` now has a two-node house (air and walls), internal and solar gains, radiators with optional thermostatic valves or underfloor heating, a boiler with PI modulation, minimum power, hysteresis, anti-cycle, post-circulation and hot water draws for combi boilers, and a room sensor that reports in steps. Seven profiles cover light and heavy houses, low and high minimum power, small and large water volumes. The closed-loop tests run on all of them; known controller limits found this way are strict `xfail`s.
 - Known controller limits found with the new profiles, kept as strict `xfail` until fixed: the curve does not learn when the room is never stable (thermostatic valves, a light house, or a curve set too high on a boiler with a high minimum); a boiler whose minimum power is far above the load cycles 3–5 times per hour while the requested flow is above the floor; after a hot water draw near the floor the burner waits longer than the 10 minutes ignored and the floor is raised.

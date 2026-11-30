@@ -398,3 +398,65 @@ def test_no_outdoor_sensor_uses_mild_default_and_does_not_learn():
     assert out.curve_flow == pytest.approx(expected)
     assert ctrl.state.learning == c.LearningState.NO_OUTDOOR
     assert ctrl.params.samples == 0
+
+
+def test_long_wait_after_hot_water_is_not_cycling():
+    """Near the floor the burner can wait well over 10 minutes after hot water before relighting."""
+    ctrl = make()
+    out, t = _run_to_low_load_on(ctrl, 0.0)
+    for _ in range(4):  # burner running in the on phase
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    for _ in range(6):  # hot water
+        t += 30
+        ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True, dhw_active=True))
+    while out.mode == c.ControlMode.LOW_LOAD_ON:  # burner never relights in this on phase
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    assert ctrl.params.low_load_raise == 0.0
+
+
+def test_real_cycle_after_hot_water_still_raises():
+    """After hot water the burner relights for heating and then stops by itself: that is cycling."""
+    ctrl = make()
+    out, t = _run_to_low_load_on(ctrl, 0.0)
+    for _ in range(6):  # hot water at the start of the on phase
+        t += 30
+        ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True, dhw_active=True))
+    for _ in range(25):  # primary cools: flame off for 12.5 minutes
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    for _ in range(4):  # relit for heating
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    while out.mode == c.ControlMode.LOW_LOAD_ON:  # then stops by itself
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=False))
+    assert ctrl.params.low_load_raise == 1.0
+
+
+@pytest.mark.parametrize("duty", [0.15, 0.3, 0.5, 0.7, 0.8, 0.85, 0.9, 0.95])
+def test_phase_times_deliver_the_requested_duty(duty):
+    """Minimum on/off times stretch the other phase: the average stays the requested duty."""
+    ctrl = make(cycle_period_min=45, min_on_time_min=12, min_off_time_min=10, max_off_time_min=90)
+    times = ctrl._phase_times(duty)
+    if times is None:  # nearly continuous
+        assert duty >= 0.9
+        return
+    on, off = times
+    assert on >= 12 * 60 - 1e-6 and 10 * 60 - 1e-6 <= off <= 90 * 60 + 1e-6
+    assert on / (on + off) == pytest.approx(duty, abs=0.01)
+
+
+def test_entering_low_load_while_burning_keeps_the_on_phase():
+    """Heating just switched on, then the request drops just below the floor: no immediate off phase."""
+    ctrl = make(min_on_time_min=12, min_off_time_min=10, cycle_period_min=45)
+    t = 0.0
+    out = ctrl.step(inp(t, room=19.0, outdoor=5.0))  # cold room: modulating, heating on
+    assert out.heating_enabled
+    switched_on = ctrl.state.heating_changed_at
+    t += 60
+    out = ctrl.step(inp(t, room=20.0, outdoor=12.5))  # request now just below the floor
+    assert out.mode == c.ControlMode.LOW_LOAD_ON
+    assert out.phase_remaining_s == pytest.approx(switched_on + ctrl.state.phase_planned - t)
+    assert ctrl.state.phase_planned >= 12 * 60

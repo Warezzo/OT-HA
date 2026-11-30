@@ -550,6 +550,14 @@ class HeatingController:
                 st.low_load = True
                 st.phase_on = st.heating_on
                 st.phase_end = now  # plan a phase right away
+                if st.heating_on:
+                    # already burning: this is the on phase, counted from when
+                    # heating was switched on (not an immediate off phase)
+                    times = self._phase_times(low_load_duty(requested, room, floor, cfg.emitter_exponent))
+                    on_time = cfg.cycle_period_min * 60 if times is None else times[0]
+                    self._start_on_phase()
+                    st.phase_planned = on_time
+                    st.phase_end = max(now, st.heating_changed_at + on_time)
         else:
             st.low_load = False
 
@@ -586,28 +594,52 @@ class HeatingController:
             **common,
         )
 
-    def _next_phase(self, duty: float, now: float) -> None:
-        """Plan the next on or off phase so that the average equals duty."""
+    def _phase_times(self, duty: float) -> Optional[tuple[float, float]]:
+        """(on, off) seconds whose average is ``duty``, or None to stay on.
+
+        Minimum on/off times stretch the other phase instead of changing the
+        average: with a short off phase clamped up to the minimum, the on
+        phase is lengthened in proportion (it used to stay at duty x period,
+        so the delivered duty saturated around 0.8).
+        """
         cfg = self.cfg
-        st = self.state
         min_on = cfg.min_on_time_min * 60
         min_off = cfg.min_off_time_min * 60
         max_off = cfg.max_off_time_min * 60
         period = cfg.cycle_period_min * 60
+        if duty >= 0.98:
+            return None
+        if duty < cfg.min_duty:
+            return 0.0, min(max_off, 5 * 60)
+        on_time = max(min_on, duty * period)
+        off_time = on_time * (1.0 - duty) / duty
+        if off_time < min_off:
+            off_time = min_off
+            on_time = min_off * duty / (1.0 - duty)
+            if on_time > 2 * period:
+                return None  # nearly continuous: an off phase is not worth a restart
+        return on_time, min(off_time, max_off)
 
+    def _next_phase(self, duty: float, now: float) -> None:
+        """Plan the next on or off phase so that the average equals duty."""
+        cfg = self.cfg
+        st = self.state
+        max_off = cfg.max_off_time_min * 60
+        period = cfg.cycle_period_min * 60
+
+        times = self._phase_times(duty)
         if duty < cfg.min_duty:
             if st.phase_on:
                 self._finish_on_phase()
             st.phase_on = False
             st.phase_planned = min(max_off, 5 * 60)  # re-evaluate in 5 minutes
-        elif duty >= 0.98:
+        elif times is None:
             if not st.phase_on:
                 self._start_on_phase()
             st.phase_on = True
             st.phase_planned = period
         else:
-            on_time = max(min_on, duty * period)
-            off_time = min(max(on_time * (1.0 - duty) / duty, min_off), max_off)
+            on_time, off_time = times
             if st.phase_on:
                 self._finish_on_phase()
                 st.phase_on = False
@@ -629,6 +661,12 @@ class HeatingController:
         cfg = self.cfg
         if inp.dhw_active:
             st.dhw_seen_at = now
+            # after hot water the burner relights for heating only when the flow
+            # has dropped to setpoint - hysteresis, which near the floor can take
+            # much longer than dhw_flame_ignore_min: a stop counts as cycling only
+            # once the burner has been seen burning for heating again
+            st.phase_flame_seen = False
+            st.phase_flame_lost = False
             return
         if not cfg.low_load_adaptive or inp.flame is None:
             return
