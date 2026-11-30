@@ -303,3 +303,24 @@ async def test_remove_entry_deletes_learned_data(hass: HomeAssistant, mqtt_mock,
     await hass.config_entries.async_remove(entry.entry_id)
     await hass.async_block_till_done()
     assert key not in hass_storage
+
+
+async def test_floor_never_below_boiler_minimum_when_unknown(hass: HomeAssistant, mqtt_mock) -> None:
+    """Gateway rebooted: boiler min (ID 49) reads 0, gateway setting is 20 °C -> floor stays 40 °C."""
+    hass.states.async_set("sensor.room", "20.9", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    hass.states.async_set("sensor.outdoor", "16", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, unique_id=PREFIX)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    state = json.loads(json.dumps(STATE))
+    state["slave"]["heating"]["minTemp"] = 0
+    async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(state), retain=True)
+    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(SETTINGS), retain=True)
+    await hass.async_block_till_done()
+    t = entry.runtime_data
+    assert t._flow_limits()[0] == 40.0
+    for _ in range(3):
+        await t.async_step()
+    targets = [p["heating"]["target"] for p in _published(mqtt_mock, f"{PREFIX}/settings/set") if "target" in p.get("heating", {})]
+    assert targets and min(targets) >= 40

@@ -89,7 +89,7 @@ The initial `gain` passes through the design point (design outdoor temperature, 
 trend      = least-squares slope of the room temperature over 30 min (60 min underfloor), °C/h, clamped ±3
 predicted  = room + clamp(trend · horizon, ±1 °C)
 P          = kp · (target − predicted)
-boost      = max_boost · ramp((target − predicted); 0.1 → 0.6 °C)
+boost      = max_boost · ramp(min(target − room, target − predicted); 0.1 → 0.6 °C)
 I         += kp · error · dt / Ti        only if |error| < 1 °C, the trend is not already closing the gap,
                                          output not saturated, not blocked, no DHW
 correction = clamp(max(P + I, boost), ±max_boost)
@@ -125,7 +125,7 @@ Each learning step moves the fraction μ = 0.002 of the integral into the curve.
 
 ### Modulating or low load
 
-The floor is the boiler minimum flow (OpenTherm ID 49, or the option) plus the learned `low_load_raise`.
+The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is OpenTherm ID 49, or the option if set. While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
 
 - **requested ≥ floor + 2 °C**: modulating. The setpoint is the requested flow, clamped between the floor and the maximum.
 - **requested < floor**: low load, with time-proportional cycles at the floor:

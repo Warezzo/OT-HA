@@ -104,5 +104,7 @@ STORE_VERSION: Final = 1
 PERSON_STALE_S: Final = 3600
 STORE_SAVE_INTERVAL_S: Final = 600
 ROOM_SENSOR_STALE_S: Final = 3 * 3600
+# minimum flow used until the boiler reports its own (OpenTherm ID 49)
+FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120
 SIGNAL_UPDATE: Final = f"{DOMAIN}_update_{{}}"

@@ -76,6 +76,7 @@ from .const import (
     DOMAIN,
     EMITTER_EXPONENT,
     EMITTER_UNDERFLOOR,
+    FALLBACK_MIN_FLOW,
     PERSON_STALE_S,
     ROOM_SENSOR_STALE_S,
     STORE_SAVE_INTERVAL_S,
@@ -141,7 +142,7 @@ def build_config(entry: ConfigEntry) -> ControllerConfig:
         design_outdoor_temp=float(entry_value(entry, CONF_DESIGN_OUTDOOR)),
         design_flow_temp=float(entry_value(entry, CONF_DESIGN_FLOW)),
         emitter_exponent=EMITTER_EXPONENT.get(emitter, 1.3),
-        min_flow_temp=float(entry_value(entry, CONF_MIN_FLOW) or 25.0),
+        min_flow_temp=float(entry_value(entry, CONF_MIN_FLOW) or FALLBACK_MIN_FLOW),
         max_flow_temp=float(entry_value(entry, CONF_MAX_FLOW)),
         kp=float(entry_value(entry, CONF_KP)),
         integral_time_min=float(entry_value(entry, CONF_TI)),
@@ -230,6 +231,7 @@ class SmartThermostat:
         self._last_flame: Optional[bool] = None
         self._last_step = 0.0
         self._took_control = False
+        self._boiler_min_seen: Optional[float] = None
         self._lock = asyncio.Lock()
 
     # ----------------------------------------------------------- properties
@@ -264,6 +266,8 @@ class SmartThermostat:
                 limit = self.cfg.integral_limit
                 self.controller.state.integral = max(-limit, min(limit, float(integral)))
             self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
+            if isinstance(stored.get("boiler_min_flow"), (int, float)):
+                self._boiler_min_seen = float(stored["boiler_min_flow"])
             self._saved = self._snapshot()
 
         await self.hub.async_start()
@@ -511,11 +515,20 @@ class SmartThermostat:
 
     # ------------------------------------------------------------------ loop
     def _flow_limits(self) -> tuple[float, float]:
+        """Flow limits. Never below the boiler minimum, even before the boiler reports it.
+
+        Right after a gateway reboot the boiler minimum (ID 49) can read 0 for a
+        while: the last known value (persisted) or 40 °C is used instead of the
+        much lower gateway setting.
+        """
         low = self.cfg.min_flow_temp
         if self.auto_min_flow:
-            candidates = [v for v in (self.hub.boiler_min_flow, self.hub.settings_min_flow) if v]
-            if candidates:
-                low = max(candidates)
+            boiler_min = self.hub.boiler_min_flow
+            if boiler_min:
+                self._boiler_min_seen = boiler_min
+            else:
+                boiler_min = self._boiler_min_seen or FALLBACK_MIN_FLOW
+            low = max(boiler_min, self.hub.settings_min_flow or 0.0)
         high = self.cfg.max_flow_temp
         for value in (self.hub.boiler_max_flow, self.hub.settings_max_flow):
             if value and value > low:
@@ -590,6 +603,7 @@ class SmartThermostat:
             "params": asdict(self.controller.params),
             "integral": round(self.controller.state.integral, 1),
             "heat_up": self.heat_model.as_dict(),
+            "boiler_min_flow": self._boiler_min_seen,
         }
 
     async def _async_save(self, force: bool = False) -> None:

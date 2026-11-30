@@ -63,7 +63,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
     # values that change every control step stay out of the recorder (sensors have them)
     _unrecorded_attributes = frozenset(
         {
-            "control_mode", "requested_flow", "flow_setpoint", "duty", "room_trend", "room_predicted",
+            "control_mode", "requested_flow", "warm_up_boost", "flow_setpoint", "duty", "room_trend", "room_predicted",
             "outdoor_temperature", "heat_up_rate", "curve_gain", "curve_offset", "low_load_raise",
             "arrival_eta_min", "preheat_start",
         }
@@ -150,6 +150,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
             "arrival_eta_min": r(t.presence.eta_min, 0),
             "control_mode": out.mode if out else None,
             "requested_flow": r(out.requested_flow) if out else None,
+            "warm_up_boost": r(out.boost) if out else None,
             "flow_setpoint": out.flow_setpoint if out else None,
             "duty": r(out.duty, 2) if out else None,
             "room_trend": r(out.room_trend, 2) if out else None,

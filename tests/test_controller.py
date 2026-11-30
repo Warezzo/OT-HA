@@ -230,3 +230,23 @@ def test_reset_keeps_boiler_floor():
     ctrl.reset_learning()
     assert ctrl.params.gain == pytest.approx(c.initial_gain(ctrl.cfg))
     assert ctrl.params.low_load_raise == 3.0
+
+
+def test_no_boost_when_at_target_but_cooling():
+    """Room at target with a falling trend (door opened): no warm-up boost, only P reacts."""
+    ctrl = make(low_load_enabled=False)
+    t = 0.0
+    out = None
+    for i in range(60):  # 30 min falling 1.6 °C/h, ending at target
+        room = 20.8 - i * 0.8 / 60
+        out = ctrl.step(inp(t, room=round(room, 2), outdoor=8.0))
+        t += 30
+    assert out.room_predicted < 19.8  # predicted well below target
+    assert out.boost == 0.0
+    assert out.requested_flow - out.curve_flow < 6  # only the proportional term
+
+
+def test_boost_still_works_after_setback():
+    ctrl = make(low_load_enabled=False)
+    out = ctrl.step(inp(0, room=17.0, outdoor=8.0, target=20.0))
+    assert out.boost == pytest.approx(ctrl.cfg.max_boost)

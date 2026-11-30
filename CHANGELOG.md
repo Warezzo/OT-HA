@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.4.1
+
+### Fixed
+- **Flow setpoint below the boiler minimum.** When the boiler had not reported its minimum CH setpoint yet (OpenTherm ID 49 reads 0, for example right after a gateway reboot), the floor fell back to the gateway's own minimum setting (often 20 °C), so setpoints such as 36 °C could be sent. The floor now uses the last known boiler minimum (persisted) or 40 °C.
+- **Flow jumping up while the room is at target.** The warm-up boost (up to +20 °C) could be triggered by the predicted temperature alone, for example when the room cooled briefly after a door was opened. The boost now uses the smaller of the actual and the predicted gap, so near the target only the proportional term reacts to the trend. Warm-up after a set-back is unchanged.
+
+### Added
+- `warm_up_boost` attribute on the climate entity.
+
 ## 0.4.0
 
 ### Added

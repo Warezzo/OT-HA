@@ -86,7 +86,7 @@ class ControllerConfig:
     emitter_exponent: float = 1.3
 
     # Flow temperature limits
-    min_flow_temp: float = 40.0
+    min_flow_temp: float = 40.0  # used until the boiler reports its own minimum
     max_flow_temp: float = 70.0
 
     # Room correction
@@ -192,6 +192,7 @@ class ControlOutput:
     room_trend: Optional[float] = None  # °C/h
     room_predicted: Optional[float] = None
     floor_flow: Optional[float] = None
+    boost: float = 0.0
     phase_remaining_s: Optional[float] = None
 
 
@@ -425,8 +426,12 @@ class HeatingController:
         error_pred = inp.target - predicted
         # proportional on the predicted error
         p_term = cfg.kp * error_pred
-        # warm-up boost: ramps from 0 to max_boost as the predicted gap grows
-        ramp = (error_pred - cfg.warm_up_start) / max(cfg.warm_up_full - cfg.warm_up_start, 0.1)
+        # warm-up boost: ramps from 0 to max_boost as the gap grows.  It uses the
+        # smaller of the actual and predicted gap, so a room that is at target
+        # but momentarily cooling (door opened, sensor noise) gets no boost: only
+        # the proportional term reacts to the trend.
+        gap = min(error, error_pred)
+        ramp = (gap - cfg.warm_up_start) / max(cfg.warm_up_full - cfg.warm_up_start, 0.1)
         boost = cfg.max_boost * min(max(ramp, 0.0), 1.0)
 
         # ---- overshoot protection (actual or predicted)
@@ -479,6 +484,7 @@ class HeatingController:
             "room_trend": st.trend,
             "room_predicted": predicted,
             "floor_flow": floor,
+            "boost": boost,
         }
 
         if st.blocked:
