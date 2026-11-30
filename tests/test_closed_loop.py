@@ -156,8 +156,8 @@ def test_curve_learns_from_a_wrong_design_point(name, error):
     [
         6.0,
         pytest.param(13.0, marks=pytest.mark.xfail(strict=True, reason=(
-            "after a draw the burner restarts only when the flow is setpoint - hysteresis; near the floor that "
-            "takes longer than the 10 minutes ignored after hot water, and it is taken for cycling"))),
+            "a draw cools the room, low load is left, and modulating at the floor the burner stops by itself "
+            "(minimum power above the load): the modulating raise path then ratchets the floor"))),
     ],
 )
 def test_hot_water_does_not_raise_the_floor(outdoor):
