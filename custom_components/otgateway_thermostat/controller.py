@@ -182,7 +182,7 @@ class ControlInput:
     flow_temp: Optional[float] = None
     dhw_active: bool = False
     flame: Optional[bool] = None
-    min_flow_temp: Optional[float] = None  # from boiler, overrides config
+    min_flow_temp: Optional[float] = None  # from the boiler (ID 49): replaces the configured value
     max_flow_temp: Optional[float] = None
 
 
@@ -203,6 +203,11 @@ class ControlOutput:
     floor_flow: Optional[float] = None
     boost: float = 0.0
     phase_remaining_s: Optional[float] = None
+
+    @property
+    def heat_demand(self) -> bool:
+        """The room still wants heat, even while the burner is in a low-load off phase."""
+        return self.mode not in (ControlMode.OFF, ControlMode.SATISFIED)
 
 
 def initial_gain(cfg: ControllerConfig) -> float:
@@ -326,10 +331,10 @@ class HeatingController:
         self.state.integral = 0.0
 
     def _limits(self, inp: ControlInput) -> tuple[float, float]:
-        low = self.cfg.min_flow_temp
+        # the boiler minimum, when known, replaces the configured one (which is
+        # only a fallback until the boiler reports it): it may well be below 40 °C
+        low = inp.min_flow_temp if inp.min_flow_temp is not None else self.cfg.min_flow_temp
         high = self.cfg.max_flow_temp
-        if inp.min_flow_temp is not None:
-            low = max(low, inp.min_flow_temp)
         if inp.max_flow_temp is not None and inp.max_flow_temp > low:
             high = min(high, inp.max_flow_temp)
         return low, max(high, low)

@@ -156,7 +156,11 @@ class WarmUpTracker:
     def update(
         self, now: float, room: Optional[float], target: Optional[float], outdoor: Optional[float], heating: bool
     ) -> Optional[tuple[float, Optional[float]]]:
-        """Return (rate °C/h, mean outdoor) when an episode completes."""
+        """Return (rate °C/h, mean outdoor) when an episode completes.
+
+        ``heating`` is the room's heat demand, not the burner command: the off
+        phases of low-load cycling are part of the warm-up.
+        """
         if room is None or target is None:
             self.start_time = None
             return None
