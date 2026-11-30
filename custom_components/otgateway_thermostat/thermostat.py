@@ -265,6 +265,13 @@ class SmartThermostat:
                     self.controller.params.clamp()
                 except TypeError:
                     _LOGGER.warning("Ignoring stored parameters with an unknown format")
+                else:
+                    # stores from 0.5.x have no threshold (classic low load) and a
+                    # floor raise of up to 20 °C: clamp it to the current limit
+                    p = self.controller.params
+                    p.low_load_raise = min(p.low_load_raise, self.cfg.low_load_max_raise)
+                    p.low_load_threshold = min(p.low_load_threshold, self.cfg.low_load_max_threshold)
+                    p.low_load_run_overshoot = min(p.low_load_run_overshoot, self.cfg.low_load_max_run_overshoot)
             integral = stored.get("integral")
             if isinstance(integral, (int, float)):
                 limit = self.cfg.integral_limit
@@ -516,6 +523,8 @@ class SmartThermostat:
             "integral": round(self.controller.state.integral, 2),
             "curve_at_20": self.controller.curve_points(),
             "low_load_raise": p.low_load_raise,
+            "low_load_threshold": p.low_load_threshold,
+            "low_load_run_overshoot": p.low_load_run_overshoot,
             "heat_up_rate_below_5": None if rates[0] is None else round(rates[0], 2),
             "heat_up_rate_5_12": None if rates[1] is None else round(rates[1], 2),
             "heat_up_rate_above_12": None if rates[2] is None else round(rates[2], 2),
@@ -600,6 +609,7 @@ class SmartThermostat:
                 flame=self.hub.flame,
                 min_flow_temp=low if self.auto_min_flow else None,
                 max_flow_temp=high,
+                fault=self.hub.fault,
             )
         )
         # heat demand, not the burner command: a low-load off phase does not end a warm-up

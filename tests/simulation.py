@@ -525,6 +525,8 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
             learned_gain=round(ctrl.params.gain, 3),
             learned_offset=round(ctrl.params.offset, 2),
             low_load_raise=ctrl.params.low_load_raise,
+            low_load_threshold=getattr(ctrl.params, "low_load_threshold", None),
+            low_load_run_overshoot=getattr(ctrl.params, "low_load_run_overshoot", None),
             exponent=prof.house.exponent,
         )
     if setback:
@@ -547,7 +549,7 @@ def _load(path: pathlib.Path, name: str):
 
 
 _KEYS = ("room_rms", "room_min", "room_max", "ch_starts_per_hour", "gas_kwh_per_day", "avg_return_when_firing",
-         "setpoint_writes_per_day", "low_load_raise", "recovery_min", "morning_overshoot")
+         "setpoint_writes_per_day", "low_load_raise", "low_load_threshold", "low_load_run_overshoot", "recovery_min", "morning_overshoot")
 
 
 def _show(label: str, res: dict) -> None:

@@ -24,12 +24,15 @@ Control chain
 4. **Self-tuning.** While the room is stable the integral is slowly moved
    into the curve parameters (normalised LMS), so over the season the curve
    learns the house and the integral stays close to zero.
-5. **Cycles.** At or above the boiler minimum flow the boiler modulates on
-   the requested flow.  Below it the controller runs long time-proportional
-   on/off cycles at the lowest flow the boiler can hold without cycling by
-   itself; the duty cycle comes from the radiator heat-emission law.
-   Minimum on/off times are always respected and phase timers start only
-   when the boiler has actually switched.
+5. **Cycles.** Above the low-load threshold the boiler modulates on the
+   requested flow.  Below it the controller runs long time-proportional
+   on/off cycles at the floor; the duty cycle comes from the radiator
+   heat-emission law.  Minimum on/off times are always respected and phase
+   timers start only when the boiler has actually switched.  A boiler seen
+   cycling by itself while modulating (minimum power above the load) is
+   *burner-limited*: the threshold rises above the request, and each on
+   phase is one burner run hotter than the request, started when the room
+   asks for it.
 6. **Overshoot protection.** Heating stops when the room is above target by
    ``overshoot_off`` or is predicted to get there, and resumes when it is
    back close to target.
@@ -37,6 +40,7 @@ Control chain
 
 from __future__ import annotations
 
+import math
 import time
 from collections import deque
 from dataclasses import dataclass, field
@@ -123,10 +127,24 @@ class ControllerConfig:
     min_off_time_min: float = 10.0
     max_off_time_min: float = 90.0
     min_duty: float = 0.05
-    # adaptive on-phase flow: raised when the boiler cycles by itself
+    # Adaptive low load, learned from the flame (the boiler stopping by itself
+    # while heating is requested):
+    # - the floor (on-phase flow of classic low load) and, on a burner-limited
+    #   boiler, the run overshoot follow the cycle length and the room peak;
+    # - the threshold below which low load is used rises when the boiler
+    #   cycles by itself while modulating (minimum power above the load).
     low_load_adaptive: bool = True
-    low_load_max_raise: float = 20.0
+    low_load_max_raise: float = 15.0  # floor, °C above the boiler minimum
+    low_load_max_run_overshoot: float = 20.0  # burner-limited runs, °C above the request
+    low_load_max_threshold: float = 30.0  # low-load threshold, °C above the boiler minimum
+    low_load_cycling_stops: int = 3  # stops while modulating ...
+    low_load_cycling_window_min: float = 60.0  # ... within this time raise the threshold
+    low_load_hot_stop_margin: float = 1.0  # a stop counts only with the flow this close to the setpoint
+    low_load_threshold_lower_h: float = 6.0  # modulating near the threshold without stops: lower it
     low_load_clean_phases_to_lower: int = 6
+    low_load_clean_flame_min: float = 5.0  # an on phase is clean after this much flame without a stop
+    low_load_adapt_cycles: int = 3  # cycles judged together
+    low_load_max_peak: float = 0.3  # a run must not warm the room more than this above target
     # after hot water the primary circuit is hot and the burner waits: not cycling
     dhw_flame_ignore_min: float = 10.0
 
@@ -153,6 +171,11 @@ class LearnedParams:
     samples: int = 0
     # extra °C above the minimum flow used during low-load on phases
     low_load_raise: float = 0.0
+    # extra °C above the minimum flow below which low load is used; above 0 the
+    # boiler has been seen cycling by itself while modulating (burner-limited)
+    low_load_threshold: float = 0.0
+    # burner-limited low load: °C above the request of each run
+    low_load_run_overshoot: float = 0.0
     # learning statistics
     learned_seconds: float = 0.0
     outdoor_min: Optional[float] = None
@@ -168,6 +191,8 @@ class LearnedParams:
         self.gain = min(max(self.gain, self.GAIN_MIN), self.GAIN_MAX)
         self.offset = min(max(self.offset, self.OFFSET_MIN), self.OFFSET_MAX)
         self.low_load_raise = max(self.low_load_raise, 0.0)
+        self.low_load_threshold = max(self.low_load_threshold, 0.0)
+        self.low_load_run_overshoot = max(self.low_load_run_overshoot, 0.0)
 
 
 @dataclass
@@ -184,6 +209,7 @@ class ControlInput:
     flame: Optional[bool] = None
     min_flow_temp: Optional[float] = None  # from the boiler (ID 49): replaces the configured value
     max_flow_temp: Optional[float] = None
+    fault: bool = False  # boiler fault active
 
 
 @dataclass
@@ -201,6 +227,7 @@ class ControlOutput:
     room_trend: Optional[float] = None  # °C/h
     room_predicted: Optional[float] = None
     floor_flow: Optional[float] = None
+    threshold_flow: Optional[float] = None
     boost: float = 0.0
     phase_remaining_s: Optional[float] = None
 
@@ -302,8 +329,20 @@ class _State:
     phase_planned: float = 0.0
     phase_flame_lost: bool = False
     phase_flame_seen: bool = False
+    phase_flame_s: float = 0.0  # flame seconds in the current on phase
+    phase_flow: Optional[float] = None  # flow of the current/next on phase
     clean_phases: int = 0
     dhw_seen_at: float = -1e9
+    flame_flow: Optional[float] = None  # flow temperature at the last step with the flame on
+    # run + off cycles that ended with the burner stopping (or a block)
+    cycle_started_at: Optional[float] = None
+    cycle_peak: Optional[float] = None  # highest room temperature of the cycle
+    burn_cycle: bool = False
+    cycles: list = field(default_factory=list)  # (cycle s, room peak above target) not yet judged
+    cycles_burner_limited: bool = False  # mode the cycles were collected in
+    # threshold
+    modulating_stops: deque = field(default_factory=deque)
+    threshold_quiet_s: float = 0.0
 
     # setpoint writes
     sent_setpoint: Optional[float] = None
@@ -326,8 +365,14 @@ class HeatingController:
 
     # ------------------------------------------------------------------ helpers
     def reset_learning(self) -> None:
-        raise_ = self.params.low_load_raise  # boiler property, not house: keep it
-        self.params = LearnedParams(gain=initial_gain(self.cfg), low_load_raise=raise_)
+        # boiler properties, not house: keep them
+        p = self.params
+        self.params = LearnedParams(
+            gain=initial_gain(self.cfg),
+            low_load_raise=p.low_load_raise,
+            low_load_threshold=p.low_load_threshold,
+            low_load_run_overshoot=p.low_load_run_overshoot,
+        )
         self.state.integral = 0.0
 
     def _limits(self, inp: ControlInput) -> tuple[float, float]:
@@ -479,8 +524,13 @@ class HeatingController:
         elif st.blocked and room <= inp.target + cfg.overshoot_on and predicted < inp.target + cfg.overshoot_off:
             st.blocked = False
 
-        # lowest flow the boiler holds without cycling by itself
-        floor = min(low + self.params.low_load_raise, high) if cfg.low_load_enabled else low
+        # on-phase flow of classic low load, and the requested flow below which low load is used
+        if cfg.low_load_enabled:
+            floor = min(low + self.params.low_load_raise, high)
+            threshold = min(low + max(self.params.low_load_threshold, self.params.low_load_raise), high)
+        else:
+            floor = threshold = low
+        burner_limited = cfg.low_load_enabled and self.params.low_load_threshold > 0
 
         # ---- conditional integral (only near target, not when the trend already closes the gap)
         correction = self._correction(p_term, st.integral, boost)
@@ -516,7 +566,7 @@ class HeatingController:
             st.filtered += alpha * (raw - st.filtered)
         requested = st.filtered
 
-        self._watch_flame(inp, floor, now)
+        self._watch_flame(inp, requested, low, threshold, boost, now, dt)
 
         common = {
             "requested_flow": requested,
@@ -526,11 +576,18 @@ class HeatingController:
             "room_trend": st.trend,
             "room_predicted": predicted,
             "floor_flow": floor,
+            "threshold_flow": threshold,
             "boost": boost,
         }
 
+        if st.low_load and st.cycle_started_at is not None:
+            st.cycle_peak = room if st.cycle_peak is None else max(st.cycle_peak, room)
+
         if st.blocked:
-            st.low_load = False
+            # low load (if active) carries on after the block: the block is part
+            # of the off phase, and the cycle statistics are kept
+            if st.low_load and st.phase_on:
+                st.burn_cycle = True
             st.phase_on = False
             st.phase_end = now
             self._switch(False, now, force=room >= inp.target + 1.0)
@@ -543,19 +600,30 @@ class HeatingController:
             )
 
         # ---- modulating vs low load
+        # flow of low-load on phases.  On a burner-limited boiler each on phase
+        # is one burner run: it goes above the request so that the run stores
+        # enough heat in the water
+        if burner_limited:
+            phase_flow = min(
+                max(floor, requested + cfg.low_load_hysteresis) + self.params.low_load_run_overshoot, high
+            )
+        else:
+            phase_flow = floor
         if cfg.low_load_enabled:
-            if st.low_load and requested >= floor + cfg.low_load_hysteresis:
+            if st.low_load and requested >= threshold + cfg.low_load_hysteresis:
                 st.low_load = False
-            elif not st.low_load and requested < floor:
+            elif not st.low_load and requested < threshold:
                 st.low_load = True
                 st.phase_on = st.heating_on
                 st.phase_end = now  # plan a phase right away
+                st.cycle_started_at = None
+                st.burn_cycle = False
                 if st.heating_on:
                     # already burning: this is the on phase, counted from when
                     # heating was switched on (not an immediate off phase)
-                    times = self._phase_times(low_load_duty(requested, room, floor, cfg.emitter_exponent))
+                    times = self._phase_times(low_load_duty(requested, room, phase_flow, cfg.emitter_exponent))
                     on_time = cfg.cycle_period_min * 60 if times is None else times[0]
-                    self._start_on_phase()
+                    self._start_on_phase(phase_flow, now)
                     st.phase_planned = on_time
                     st.phase_end = max(now, st.heating_changed_at + on_time)
         else:
@@ -576,18 +644,25 @@ class HeatingController:
             )
 
         # ---- low-load cycling
-        duty = low_load_duty(requested, room, floor, cfg.emitter_exponent)
-        if st.phase_on != st.heating_on:
+        duty = low_load_duty(requested, room, phase_flow, cfg.emitter_exponent)
+        if burner_limited:
+            self._burner_limited_cycle(inp, now, phase_flow, error, error_pred)
+        elif st.phase_on and st.heating_on and st.phase_flame_lost and duty < 0.98:
+            # the burner stopped by itself: this run was the on phase
+            self._end_burner_run(duty, now)
+            self._switch(False, now, force=True)
+        elif st.phase_on != st.heating_on:
             # the switch is still waiting for a minimum on/off time:
             # the planned phase starts when the boiler actually switches
             st.phase_end = now + st.phase_planned
         elif now >= st.phase_end:
-            self._next_phase(duty, now)
+            self._next_phase(duty, now, phase_flow)
         self._switch(st.phase_on, now)
+        on_flow = st.phase_flow if st.phase_on and st.phase_flow is not None else phase_flow
 
         return ControlOutput(
             heating_enabled=st.heating_on,
-            flow_setpoint=self._setpoint(floor, now, force=True),
+            flow_setpoint=self._setpoint(on_flow, now, force=True),
             mode=ControlMode.LOW_LOAD_ON if st.heating_on else ControlMode.LOW_LOAD_OFF,
             duty=duty,
             phase_remaining_s=max(0.0, st.phase_end - now),
@@ -620,7 +695,7 @@ class HeatingController:
                 return None  # nearly continuous: an off phase is not worth a restart
         return on_time, min(off_time, max_off)
 
-    def _next_phase(self, duty: float, now: float) -> None:
+    def _next_phase(self, duty: float, now: float, phase_flow: Optional[float] = None) -> None:
         """Plan the next on or off phase so that the average equals duty."""
         cfg = self.cfg
         st = self.state
@@ -635,7 +710,7 @@ class HeatingController:
             st.phase_planned = min(max_off, 5 * 60)  # re-evaluate in 5 minutes
         elif times is None:
             if not st.phase_on:
-                self._start_on_phase()
+                self._start_on_phase(phase_flow, now)
             st.phase_on = True
             st.phase_planned = period
         else:
@@ -645,18 +720,80 @@ class HeatingController:
                 st.phase_on = False
                 st.phase_planned = off_time
             else:
-                self._start_on_phase()
+                self._start_on_phase(phase_flow, now)
                 st.phase_on = True
                 st.phase_planned = on_time
         st.phase_end = now + st.phase_planned
 
-    # ------------------------------------------------- adaptive low-load flow
-    def _start_on_phase(self) -> None:
-        self.state.phase_flame_seen = False
-        self.state.phase_flame_lost = False
+    def _end_burner_run(self, duty: float, now: float) -> None:
+        """The burner stopped by itself in a low-load on phase: that run was the on phase.
 
-    def _watch_flame(self, inp: ControlInput, floor: float, now: float) -> None:
-        """Detect the boiler stopping on its own while we ask for heat at the floor."""
+        Keeping heating enabled would only restart the burner after its
+        anti-cycling time.  The off phase follows the duty, from the actual run.
+        """
+        cfg = self.cfg
+        st = self.state
+        run = max(now - st.heating_changed_at, 60.0)
+        self._finish_on_phase()
+        st.phase_on = False
+        st.burn_cycle = True
+        off = run * (1.0 - duty) / max(duty, cfg.min_duty)
+        st.phase_planned = min(max(off, cfg.min_off_time_min * 60), cfg.max_off_time_min * 60)
+        st.phase_end = now + st.phase_planned
+
+    def _burner_limited_cycle(
+        self, inp: ControlInput, now: float, phase_flow: float, error: float, error_pred: float
+    ) -> None:
+        """Low load on a boiler whose minimum power is above the load.
+
+        Each on phase is one burner run, which heats the water well above the
+        request.  The water then keeps heating the house for a while, far
+        longer than the duty model expects, so the next run starts when the
+        room asks for it (at or below target and falling, or clearly below),
+        not on a timer.  After ``max_off_time`` a run starts anyway unless the
+        room is clearly above target (a slow or coarse sensor may not show the
+        fall; sun may hold the room up).
+        """
+        cfg = self.cfg
+        st = self.state
+        if st.phase_on:
+            if st.heating_on and (st.phase_flame_lost or now >= st.phase_end):
+                self._finish_on_phase()
+                st.phase_on = False
+                st.burn_cycle = True
+                self._switch(False, now, force=True)
+        elif not st.heating_on:
+            off_for = now - st.heating_changed_at
+            # after max_off a run starts anyway, unless the room is clearly above target
+            late = off_for >= cfg.max_off_time_min * 60 and error > -0.1
+            asks = (error_pred > 0.05 and error >= 0.0) or error > 0.15 or late
+            if asks and not inp.dhw_active and off_for >= cfg.min_off_time_min * 60:
+                self._start_on_phase(phase_flow, now)
+                st.phase_on = True
+                st.phase_planned = cfg.cycle_period_min * 60
+                st.phase_end = now + st.phase_planned
+            else:
+                st.phase_end = now + 60.0
+
+    # ------------------------------------------------- adaptive low-load flow
+    def _start_on_phase(self, phase_flow: Optional[float], now: float) -> None:
+        st = self.state
+        if st.burn_cycle and st.cycle_started_at is not None and st.cycle_peak is not None:
+            # end of a run + off cycle
+            self._adapt_cycles(now - st.cycle_started_at, st.cycle_peak - (st.last_target or 0.0))
+        st.cycle_started_at = now
+        st.cycle_peak = None
+        st.burn_cycle = False
+        st.phase_flame_seen = False
+        st.phase_flame_lost = False
+        st.phase_flame_s = 0.0
+        if phase_flow is not None:
+            st.phase_flow = float(round(phase_flow))
+
+    def _watch_flame(
+        self, inp: ControlInput, requested: float, low: float, threshold: float, boost: float, now: float, dt: float
+    ) -> None:
+        """Detect the boiler stopping on its own while heating is requested."""
         st = self.state
         cfg = self.cfg
         if inp.dhw_active:
@@ -674,32 +811,123 @@ class HeatingController:
             # the burner waits for the primary circuit to cool down after hot
             # water: that is not the boiler cycling at the floor
             return
-        at_floor = st.sent_setpoint is not None and st.sent_setpoint <= floor + 0.5
-        if not (st.heating_on and at_floor):
+        if not st.heating_on or st.blocked:
             return
+        if not st.low_load:
+            self._watch_threshold(requested, threshold, dt)
         if inp.flame:
             st.phase_flame_seen = True
+            st.phase_flame_s += dt
+            st.flame_flow = inp.flow_temp
             return
         if st.phase_flame_seen and now - st.heating_changed_at > 120 and not st.phase_flame_lost:
             st.phase_flame_lost = True
             if not st.low_load:
-                # modulating at the floor and the boiler still cycles: raise now
-                self._raise_floor(+1.0)
-                st.phase_flame_seen = False
-                st.phase_flame_lost = False
+                self._modulating_stop(inp, requested, low, boost, now)
+
+    def _watch_threshold(self, requested: float, threshold: float, dt: float) -> None:
+        """Lower the threshold after hours of modulating close to it without stops."""
+        cfg = self.cfg
+        st = self.state
+        if self.params.low_load_threshold <= 0:
+            return
+        if requested < threshold + cfg.low_load_hysteresis + 3.0:
+            st.threshold_quiet_s += dt
+        if st.threshold_quiet_s >= cfg.low_load_threshold_lower_h * 3600:
+            self.params.low_load_threshold = max(self.params.low_load_threshold - 1.0, 0.0)
+            st.threshold_quiet_s = 0.0
+
+    def _modulating_stop(self, inp: ControlInput, requested: float, low: float, boost: float, now: float) -> None:
+        """The boiler stopped by itself while modulating.
+
+        It counts as cycling (minimum power above the load) only if it stopped
+        hot, with the flow at the setpoint: a lockout or a flame failure stops
+        cold.  Stops during a warm-up, right after a target change or with a
+        boiler fault do not count either.
+        """
+        cfg = self.cfg
+        st = self.state
+        st.phase_flame_seen = False
+        st.phase_flame_lost = False
+        st.phase_flame_s = 0.0
+        flows = [f for f in (st.flame_flow, inp.flow_temp) if f is not None]
+        hot = bool(flows) and st.sent_setpoint is not None and max(flows) >= st.sent_setpoint - cfg.low_load_hot_stop_margin
+        settled = now - st.target_changed_at > cfg.setpoint_fast_window_s and boost <= 0
+        if not (hot and settled and not inp.fault):
+            return
+        st.threshold_quiet_s = 0.0
+        stops = st.modulating_stops
+        stops.append(now)
+        while stops and now - stops[0] > cfg.low_load_cycling_window_min * 60:
+            stops.popleft()
+        if len(stops) >= cfg.low_load_cycling_stops:
+            stops.clear()
+            # just above the current request, so low load starts now
+            needed = float(math.ceil(requested - low)) + 1.0
+            self.params.low_load_threshold = min(
+                max(self.params.low_load_threshold + 1.0, needed), cfg.low_load_max_threshold
+            )
+
+    def _adapt_cycles(self, cycle: float, peak: float) -> None:
+        """Adapt the run flow to the cycles that ended with the burner stopping.
+
+        A hotter run stores more heat in the water, so the next start comes
+        later; it also warms the room more.  Every few cycles: a mean room
+        peak above ``low_load_max_peak`` lowers the run flow, a mean cycle
+        shorter than the cycle period raises it, longer than two periods
+        lowers it.  On a burner-limited boiler the run overshoot (above the
+        request) moves in proportion; in classic low load the floor moves by
+        1 °C.
+        """
+        cfg = self.cfg
+        st = self.state
+        if not cfg.low_load_adaptive:
+            return
+        burner_limited = self.params.low_load_threshold > 0
+        if st.cycles_burner_limited != burner_limited:
+            st.cycles.clear()
+            st.cycles_burner_limited = burner_limited
+        st.cycles.append((cycle, peak))
+        if len(st.cycles) < cfg.low_load_adapt_cycles:
+            return
+        mean = sum(c for c, _ in st.cycles) / len(st.cycles)
+        peak = sum(pk for _, pk in st.cycles) / len(st.cycles)
+        st.cycles.clear()
+        period = cfg.cycle_period_min * 60
+        p = self.params
+        if burner_limited:
+            span = p.low_load_run_overshoot + cfg.low_load_hysteresis
+            if peak > cfg.low_load_max_peak:
+                # the room peak grows about in proportion with how far the run goes above the request
+                delta = -max(1.0, round((1.0 - cfg.low_load_max_peak / peak) * span))
+            elif mean > 2 * period:
+                delta = -1.0
+            elif mean < period:
+                delta = max(1.0, round(min(period / mean - 1.0, 0.5) * span))
+            else:
+                return
+            p.low_load_run_overshoot = min(max(p.low_load_run_overshoot + delta, 0.0), cfg.low_load_max_run_overshoot)
+        elif peak > cfg.low_load_max_peak or mean > 2 * period:
+            self._raise_floor(-1.0)
+        elif mean < period:
+            self._raise_floor(+1.0)
 
     def _finish_on_phase(self) -> None:
+        """A clean on phase (long enough flame, no stop) lowers the floor, or the threshold."""
         st = self.state
-        if not self.cfg.low_load_adaptive:
+        cfg = self.cfg
+        if not cfg.low_load_adaptive:
             return
         if st.phase_flame_lost:
-            self._raise_floor(+1.0)
             st.clean_phases = 0
-        elif st.phase_flame_seen:
+        elif st.phase_flame_s >= cfg.low_load_clean_flame_min * 60:
             st.clean_phases += 1
-            if st.clean_phases >= self.cfg.low_load_clean_phases_to_lower:
-                self._raise_floor(-1.0)
+            if st.clean_phases >= cfg.low_load_clean_phases_to_lower:
                 st.clean_phases = 0
+                if self.params.low_load_threshold > 0:
+                    self.params.low_load_threshold = max(self.params.low_load_threshold - 1.0, 0.0)
+                else:
+                    self._raise_floor(-1.0)
 
     def _raise_floor(self, delta: float) -> None:
         self.params.low_load_raise = min(
