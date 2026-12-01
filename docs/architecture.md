@@ -135,7 +135,7 @@ Sun is a known bias: on a sunny day a window can pass with I pushed down by sola
 Every step sets a learning state:
 - `learning` when a learning step is taken;
 - `learning_window` while the room is not stable step by step but the last 2-hour window was learned;
-- otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`.
+- otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`, `outdoor_changing`.
 
 The parameters also record the learned seconds, the outdoor min/max seen while learning and the time of the last learning step.
 
