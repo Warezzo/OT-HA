@@ -45,7 +45,7 @@ Each feature has its own on/off switch, and every value can be changed.
 | Weather-compensated curve | Physical radiator curve `flow = target + offset + gain·(target − outdoor)^(1/n)`, with n = 1.3 for radiators and 1.1 for underfloor | — |
 | Self-tuning curve | Moves the long-term correction into the curve's gain and offset while the room is stable, or from 2-hour windows when the room cycles around the target, so the curve learns the house over the season | ✓ |
 | Predictive dynamic flow | Room trend in °C/h and predicted room temperature. The flow drops early while the room is already climbing and rises early when it falls | horizon configurable |
-| Smooth warm-up | Up to +20 °C above the curve when the room is far below target, tapering as the predicted gap closes, with no overshoot | max boost = 0 |
+| Smooth warm-up | Up to +20 °C above the curve when the room is far below target; it tapers over about two hours as the room gets close (released at once at target), so the boiler does not stop and restart while the walls are still cold | max boost = 0 |
 | Overshoot protection | Stops heating at target + 0.4 °C, or when the room is predicted to get there | — |
 | Low-load cycling | Below the boiler minimum flow it runs long time-proportional cycles (duty from the radiator heat-emission law) instead of letting the boiler short-cycle | ✓ |
 | Adaptive low load | Learns from the flame. If the boiler keeps stopping by itself while modulating (minimum power above the load), low load takes over with one burner run per cycle, started when the room asks. The run flow follows the cycle length and the room peak | — |

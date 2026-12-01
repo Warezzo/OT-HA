@@ -446,6 +446,8 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     recover_minutes: list[float] = []
     overshoots: list[float] = []
     recovering_since = None
+    warmup_starts: list[int] = []  # burner starts in the 4 hours after each morning target step
+    warmup_from: int | None = None
     day_peak = None
     gas = heat = ret_w = 0.0
     starts0 = ch_starts0 = 0
@@ -463,6 +465,9 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
             new_target = setback_target(t)
             if new_target > target:
                 recovering_since, day_peak = t, None
+                if t >= warmup:
+                    warmup_from = plant.s.ch_starts
+                    warmup_until = t + 4 * 3600.0
             target = new_target
         plant.trv_target = target
         room = plant.s.air
@@ -476,6 +481,9 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
                 overshoots.append(day_peak - target)
                 day_peak = None
 
+        if warmup_from is not None and t >= warmup_until:
+            warmup_starts.append(plant.s.ch_starts - warmup_from)
+            warmup_from = None
         if t - last_ctrl >= CONTROL_S:
             last_ctrl = t
             measured = sensor.read(t, room)
@@ -562,6 +570,7 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
         res["cooling_k_true_air"] = cool_model_true.rate(mean_out, 0.0) if cool_model_true.known() else None
     if setback:
         res["recovery_min"] = [round(x) for x in recover_minutes]
+        res["warmup_starts"] = warmup_starts
         res["morning_overshoot"] = [round(x, 2) for x in overshoots]
     return res
 
