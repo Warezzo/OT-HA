@@ -288,7 +288,7 @@ def test_boost_falls_gradually_after_a_fast_warm_up():
     cfg = ctrl.cfg
     assert outs[0].boost == pytest.approx(cfg.max_boost)
     step = cfg.max_boost * 30 / (cfg.warm_up_release_horizons * cfg.prediction_horizon_min * 60)
-    for a, b in zip(outs, outs[1:]):
+    for a, b in zip(outs, outs[1:], strict=False):
         assert b.boost >= a.boost - step - 1e-9
     last = outs[-1]
     assert last.room_predicted >= 20.0  # the stateless ramp would be 0 here
