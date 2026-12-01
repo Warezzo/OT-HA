@@ -591,3 +591,53 @@ async def test_unknown_stored_format_is_ignored(hass: HomeAssistant, mqtt_mock, 
     assert await hass.config_entries.async_setup(entry.entry_id)
     await hass.async_block_till_done()
     assert entry.runtime_data.controller.params.gain == pytest.approx(3.4936, abs=1e-3)  # design point
+
+
+async def test_paused_heating_does_not_rewrite_the_target(hass: HomeAssistant, mqtt_mock) -> None:
+    """Every settings/set is a flash write: with heating disabled a moving setpoint is not sent."""
+    entry = await _setup(hass, mqtt_mock)
+    hub = entry.runtime_data.hub
+
+    def last() -> dict:
+        cmd = _heating_cmds(mqtt_mock)[-1]
+        return {"enabled": cmd["enabled"], "target": cmd["target"]}
+
+    await hub.async_apply(True, 45.0)
+    await hub.async_apply(False, 45.0)
+    assert last() == {"enabled": False, "target": 45.0}
+    n = len(_heating_cmds(mqtt_mock))
+    for value in (44.0, 47.0, 41.0):  # e.g. a burner-limited run flow that follows the request
+        assert not await hub.async_apply(False, value)
+    assert len(_heating_cmds(mqtt_mock)) == n
+    # the new value goes out with the enable, in one write
+    assert await hub.async_apply(True, 47.0)
+    assert last() == {"enabled": True, "target": 47.0}
+    assert len(_heating_cmds(mqtt_mock)) == n + 1
+    # switching off keeps the target too
+    assert await hub.async_apply(False, 40.0)
+    assert last() == {"enabled": False, "target": 47.0}
+
+
+async def test_manual_minimum_flow_respects_the_gateway_minimum(hass: HomeAssistant, mqtt_mock) -> None:
+    """Minimum flow set in the options below the gateway's own minimum: plan with the gateway's.
+
+    The gateway clamps every command to its minimum, so a lower floor made the
+    low-load duty assume a flow the boiler never gets.
+    """
+    hass.states.async_set("sensor.room", "20.9", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    hass.states.async_set("sensor.outdoor", "16", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    entry = MockConfigEntry(domain=DOMAIN, data=DATA, options={"min_flow_temp": 30.0}, unique_id=PREFIX)
+    entry.add_to_hass(hass)
+    assert await hass.config_entries.async_setup(entry.entry_id)
+    await hass.async_block_till_done()
+    settings = {**SETTINGS, "heating": {**SETTINGS["heating"], "minTemp": 35}}
+    async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(STATE), retain=True)
+    async_fire_mqtt_message(hass, f"{PREFIX}/settings", json.dumps(settings), retain=True)
+    await hass.async_block_till_done()
+    t = entry.runtime_data
+    assert t._flow_limits()[0] == 35.0
+    for _ in range(3):
+        await t.async_step()
+    assert t.output.floor_flow >= 35.0
+    targets = [p["heating"]["target"] for p in _published(mqtt_mock, f"{PREFIX}/settings/set") if "target" in p.get("heating", {})]
+    assert targets and min(targets) >= 35

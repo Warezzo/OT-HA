@@ -477,6 +477,9 @@ def presence_snapshot(
 
 
 # ----------------------------------------------------------------- resolve
+# a running pre-heat holds this long past its event, until the Schedule helper switches on
+PREHEAT_SWITCH_GRACE = timedelta(minutes=5)
+
 @dataclass
 class Override:
     target: float
@@ -569,12 +572,18 @@ def resolve(
                     lead = timedelta(hours=hours) + timedelta(minutes=cfg.preheat_margin_min)
                     lead = min(lead, timedelta(minutes=cfg.preheat_max_lead_min))
                     start = schedule.next_event - lead
+                    latched = preheat_latch is not None and preheat_latch == schedule.next_event
                     if schedule.next_event > now:
                         preheat_start = start
-                        latched = preheat_latch is not None and preheat_latch == schedule.next_event
                         if (now >= start or latched) and cfg.comfort_temp > cfg.eco_temp:
                             home_target, reason = cfg.comfort_temp, TargetReason.PREHEAT
                             preheat_until = schedule.next_event
+                    elif latched and now - schedule.next_event <= PREHEAT_SWITCH_GRACE and cfg.comfort_temp > cfg.eco_temp:
+                        # the event has passed but the Schedule helper has not switched
+                        # on yet: a step in between would drop to eco for a moment,
+                        # stop the boiler and hold it off for the minimum off time
+                        home_target, reason = cfg.comfort_temp, TargetReason.PREHEAT
+                        preheat_until = schedule.next_event
         else:
             home_target, reason = manual_target, TargetReason.MANUAL
     else:

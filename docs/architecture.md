@@ -45,7 +45,7 @@ lead         = min(hours_needed + margin, max_lead)
 preheat when now ≥ next_event − lead
 ```
 
-Once started, pre-heat holds until `next_event`. Recomputing the start from the current room temperature would otherwise move it past now as soon as the house warms faster than the model, and flip the target between comfort and eco.
+Once started, pre-heat holds until `next_event`, and past it until the Schedule helper switches on (at most 5 minutes), so a step in between never drops to eco. Recomputing the start from the current room temperature would otherwise move it past now as soon as the house warms faster than the model, and flip the target between comfort and eco.
 
 `next_event` is the `next_event` attribute of the Schedule helper.
 
@@ -165,7 +165,7 @@ Each learning step moves the fraction μ = 0.002 of the integral into the curve.
 
 ### Modulating or low load
 
-The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is the option if set, otherwise OpenTherm ID 49, whatever its value (it may be below 40 °C). While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
+The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is the option if set (never below the gateway's own minimum, to which every command is clamped), otherwise OpenTherm ID 49, whatever its value (it may be below 40 °C). While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
 
 Low load is used below the **threshold** = minimum + max(`low_load_threshold`, `low_load_raise`), and left at threshold + 2 °C.
 
@@ -204,6 +204,7 @@ Every accepted `settings/set` is written to the gateway flash, so:
 - the setpoint is an integer and changes at most every 5 min;
 - a change of 3 °C or more goes out immediately, but only within 3 min of a target change;
 - duplicates are not sent;
+- while heating stays disabled the setpoint is not sent again (the boiler ignores it): the new one goes out with the next enable;
 - values the gateway reports back differently are re-sent at most every 2 min.
 
 In the simulation, with a battery room sensor that reports in 0.2 °C steps, this gives from about 10 to 210 writes per day (0.5–9 per hour) depending on the house and the weather.
