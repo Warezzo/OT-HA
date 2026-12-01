@@ -285,6 +285,43 @@ def test_preheat_latch_ignored_for_another_event():
     assert d.reason == p.TargetReason.SCHEDULE_ECO and d.preheat_until is None
 
 
+def test_preheat_holds_until_the_schedule_switches_on():
+    """The event has passed but the Schedule helper has not switched yet: no eco step in between.
+
+    A single eco step with the room already at comfort stopped the boiler (room
+    >= eco + 1 °C forces the stop) and held it off for the minimum off time,
+    right when the comfort period began.
+    """
+    c = cfg(preheat_enabled=True, preheat_max_lead_min=240, comfort_temp=21.0, eco_temp=18.0)
+    event = NOW + timedelta(minutes=30)
+    common = dict(hvac="auto", manual_target=20.0, override=None, presence=HOME, outdoor=5.0,
+                  model=p.HeatUpModel(), cfg=c)
+    running = p.resolve(now=NOW, schedule=p.ScheduleState(on=False, next_event=event), room=19.0, **common)
+    assert running.reason == p.TargetReason.PREHEAT and running.preheat_until == event
+
+    # one second after the event the helper still reports off, with the old next_event
+    late = p.ScheduleState(on=False, next_event=event)
+    d = p.resolve(now=event + timedelta(seconds=1), schedule=late, room=20.9,
+                  preheat_latch=running.preheat_until, **common)
+    assert d.reason == p.TargetReason.PREHEAT and d.target == 21.0
+    # held across consecutive steps
+    d = p.resolve(now=event + timedelta(seconds=31), schedule=late, room=20.9, preheat_latch=d.preheat_until, **common)
+    assert d.target == 21.0
+
+    # the helper switches on: plain comfort
+    d = p.resolve(now=event + timedelta(seconds=40), schedule=p.ScheduleState(on=True, next_event=event + timedelta(hours=3)),
+                  room=20.9, preheat_latch=d.preheat_until, **common)
+    assert d.reason == p.TargetReason.SCHEDULE_COMFORT
+
+    # a helper that never switches (edited schedule): back to eco after the grace
+    d = p.resolve(now=event + p.PREHEAT_SWITCH_GRACE + timedelta(seconds=1), schedule=late, room=20.9,
+                  preheat_latch=event, **common)
+    assert d.reason == p.TargetReason.SCHEDULE_ECO
+    # and never without a running pre-heat
+    d = p.resolve(now=event + timedelta(seconds=1), schedule=late, room=20.9, **common)
+    assert d.reason == p.TargetReason.SCHEDULE_ECO
+
+
 def test_heat_up_outliers_judged_per_band():
     """Episodes in another band do not make a band with one episode judge outliers."""
     m = p.HeatUpModel()

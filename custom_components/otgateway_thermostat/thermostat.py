@@ -568,6 +568,10 @@ class SmartThermostat:
             else:
                 boiler_min = self._boiler_min_seen or FALLBACK_MIN_FLOW
             low = max(boiler_min, self.hub.settings_min_flow or 0.0)
+        else:
+            # the option replaces the boiler minimum (ID 49), but the gateway
+            # still clamps every command to its own minimum: plan with that floor
+            low = max(low, self.hub.settings_min_flow or 0.0)
         high = self.cfg.max_flow_temp
         for value in (self.hub.boiler_max_flow, self.hub.settings_max_flow):
             if value and value > low:
@@ -625,7 +629,7 @@ class SmartThermostat:
                 flow_temp=self.hub.flow_temp,
                 dhw_active=dhw_active,
                 flame=self.hub.flame,
-                min_flow_temp=low if self.auto_min_flow else None,
+                min_flow_temp=low,
                 max_flow_temp=high,
                 fault=self.hub.fault,
             )

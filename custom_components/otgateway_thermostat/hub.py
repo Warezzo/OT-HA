@@ -259,6 +259,12 @@ class OTGatewayHub:
         after a reboot) they are re-sent at most every FEEDBACK_RESEND_S.
         """
         target = float(round(self.clamp_target(target)))
+        if not enabled and self._sent_target is not None:
+            # with heating disabled the target is not used: keep the last one
+            # sent, so a setpoint that moves during a pause (low-load off phase,
+            # overshoot block) does not cost a flash write.  The new value goes
+            # out together with the next enable.
+            target = self._sent_target
         now = time.monotonic()
         current_enabled = _get(self.settings, "heating", "enabled")
         current_target = _float(_get(self.settings, "heating", "target"))
