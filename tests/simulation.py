@@ -414,7 +414,7 @@ def controller_config(mod, profile: Profile, design: float, **overrides):
 def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days: float = 5.0,
         profile: str | Profile = "radiators", design_flow_temp: float | None = None, design_error: float = 0.0,
         module=None, setback: bool = False, fixed_flow: float | None = None, sensor: RoomSensor | None = None,
-        cooling: bool = False, **overrides) -> dict:
+        cooling: bool = False, dhw_latch: bool = True, **overrides) -> dict:
     """Simulate ``days`` and return statistics of all days but the first.
 
     ``mode``: ``controller`` or ``fixed`` (constant flow ``fixed_flow`` with an
@@ -425,6 +425,10 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     = the hours with sun), on the sensor and, for reference, on the true air
     temperature, and records how well each episode was predicted by the model
     learned on the episodes before it.
+    ``dhw_latch``: report hot water seen at any plant step since the last
+    control step, as the integration does with every gateway state; False
+    samples it only at the control step (a draw shorter than the control
+    period can then be missed).
     """
     prof = PROFILES[profile] if isinstance(profile, str) else profile
     mod = module or controller
@@ -442,6 +446,7 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     end = days * 86400.0
     t = 0.0
     last_ctrl = -1e9
+    dhw_seen = False
     errors: list[float] = []
     recover_minutes: list[float] = []
     overshoots: list[float] = []
@@ -476,13 +481,15 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
                 overshoots.append(day_peak - target)
                 day_peak = None
 
+        dhw_seen = dhw_seen or (dhw_latch and plant.s.dhw)
         if t - last_ctrl >= CONTROL_S:
             last_ctrl = t
             measured = sensor.read(t, room)
+            dhw_now, dhw_seen = plant.s.dhw or dhw_seen, False
             if mode == "controller":
                 res = ctrl.step(mod.ControlInput(
                     now=t, enabled=True, target=target, room_temp=measured, outdoor_temp=round(out, 1),
-                    flow_temp=round(plant.s.hx, 1), dhw_active=plant.s.dhw, flame=plant.s.burner,
+                    flow_temp=round(plant.s.hx, 1), dhw_active=dhw_now, flame=plant.s.burner,
                     min_flow_temp=prof.boiler.min_flow, max_flow_temp=prof.boiler.max_flow,
                 ))
                 enabled, setpoint = res.heating_enabled, res.flow_setpoint

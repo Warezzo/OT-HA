@@ -239,6 +239,10 @@ class SmartThermostat:
         self._saved: Optional[dict[str, Any]] = None
         self._flame_starts: deque[float] = deque()
         self._last_flame: Optional[bool] = None
+        # hot water seen in any gateway state since the last control step: a
+        # draw shorter than the step interval (washing hands) would otherwise
+        # be missed, and the burner pausing after it taken for low-load cycling
+        self._dhw_since_step = False
         self._last_step = 0.0
         self._took_control = False
         self._boiler_min_seen: Optional[float] = None
@@ -455,6 +459,8 @@ class SmartThermostat:
         if what == "state":
             flame = self.hub.flame
             now = time.monotonic()
+            if self.hub.dhw_active:
+                self._dhw_since_step = True
             if flame and self._last_flame is False and not self.hub.dhw_active:
                 self._flame_starts.append(now)
             self._last_flame = flame
@@ -607,6 +613,8 @@ class SmartThermostat:
         low, high = self._flow_limits()
         target = self.decision.target
         now_mono = time.monotonic()
+        dhw_active = self.hub.dhw_active or self._dhw_since_step
+        self._dhw_since_step = False
         self.output = self.controller.step(
             ControlInput(
                 now=now_mono,
@@ -615,7 +623,7 @@ class SmartThermostat:
                 room_temp=self.room_temp,
                 outdoor_temp=self.outdoor_temp,
                 flow_temp=self.hub.flow_temp,
-                dhw_active=self.hub.dhw_active,
+                dhw_active=dhw_active,
                 flame=self.hub.flame,
                 min_flow_temp=low if self.auto_min_flow else None,
                 max_flow_temp=high,
