@@ -80,8 +80,8 @@ def _band(outdoor: Optional[float]) -> int:
 
 
 @dataclass
-class HeatUpModel:
-    """Learned room heat-up rate (°C/h) per outdoor temperature band."""
+class BandModel:
+    """A learned value per outdoor temperature band, robust to odd episodes."""
 
     rates: list[Optional[float]] = field(default_factory=lambda: [None] * (len(OUTDOOR_BANDS) + 1))
     episodes: int = 0
@@ -93,8 +93,8 @@ class HeatUpModel:
     OUTLIER_FACTOR = 2.0
     OUTLIER_MIN_COUNT = 3  # a band judges outliers only once it has this many episodes
     OUTLIER_REPEAT = 3  # this many outliers in a row on the same side: the rate really changed
-    RATE_MIN = 0.1
-    RATE_MAX = 6.0
+    RATE_MIN = 0.0  # bounds of the value, set by each model
+    RATE_MAX = math.inf
     ALPHA = 0.3
 
     def rate(self, outdoor: Optional[float], default: float) -> float:
@@ -142,11 +142,6 @@ class HeatUpModel:
         self.episodes += 1
         return True
 
-    def hours_needed(self, gap: float, outdoor: Optional[float], default: float) -> float:
-        if gap <= 0:
-            return 0.0
-        return gap / self.rate(outdoor, default)
-
     def as_dict(self) -> dict[str, Any]:
         return {
             "rates": list(self.rates),
@@ -157,7 +152,7 @@ class HeatUpModel:
         }
 
     @classmethod
-    def from_dict(cls, data: Any) -> HeatUpModel:
+    def from_dict(cls, data: Any) -> Any:
         model = cls()
         if isinstance(data, dict) and isinstance(data.get("rates"), list):
             rates = [r if isinstance(r, (int, float)) else None for r in data["rates"]]
@@ -180,6 +175,182 @@ class HeatUpModel:
                     for band in pending
                 ]
         return model
+
+
+
+@dataclass
+class HeatUpModel(BandModel):
+    """Learned room heat-up rate (°C/h) per outdoor temperature band."""
+
+    RATE_MIN = 0.1
+    RATE_MAX = 6.0
+
+    def hours_needed(self, gap: float, outdoor: Optional[float], default: float) -> float:
+        if gap <= 0:
+            return 0.0
+        return gap / self.rate(outdoor, default)
+
+
+@dataclass
+class CoolingModel(BandModel):
+    """How fast the house cools with no heating, per outdoor temperature band.
+
+    The value is the cooling coefficient k (1/h): with the heating off the room
+    falls at about ``k · (room − outdoor)`` °C/h, so the house time constant is
+    1/k hours.  It is measured, never used to drive the boiler (yet).
+    """
+
+    RATE_MIN = 1.0 / 300.0  # time constant at most 300 h
+    RATE_MAX = 1.0 / 3.0  # at least 3 h
+
+    # the last measured episode, for the sensor: hours, rate °C/h, mean
+    # room - outdoor, time constant h, outdoor, used or outlier
+    last: Optional[dict[str, Any]] = None
+
+    def as_dict(self) -> dict[str, Any]:
+        data = super().as_dict()
+        data["last"] = self.last
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Any:
+        model = super().from_dict(data)
+        if isinstance(data, dict) and isinstance(data.get("last"), dict):
+            model.last = dict(data["last"])
+        return model
+
+    def known(self) -> bool:
+        return any(r is not None for r in self.rates)
+
+    def time_constant(self, outdoor: Optional[float]) -> Optional[float]:
+        """House time constant in hours, None until an episode was learned."""
+        if not self.known():
+            return None
+        return 1.0 / self.rate(outdoor, self.RATE_MIN)
+
+    def cooling_rate(self, room: float, outdoor: float) -> Optional[float]:
+        """°C/h the room would lose now with the heating off."""
+        if not self.known():
+            return None
+        return self.rate(outdoor, self.RATE_MIN) * max(room - outdoor, 0.0)
+
+    def predict(self, room: float, outdoor: float, hours: float) -> Optional[float]:
+        """Room temperature after ``hours`` of free cooling at a steady outdoor temperature."""
+        if not self.known():
+            return None
+        return outdoor + (room - outdoor) * math.exp(-self.rate(outdoor, self.RATE_MIN) * max(hours, 0.0))
+
+
+@dataclass
+class CoolingTracker:
+    """Detect free-cooling episodes and measure the house cooling coefficient.
+
+    An episode is a stretch with the heating off:
+    - it starts ``settle_s`` after the last heating (the radiators or the
+      floor keep giving off heat long after the burner stops);
+    - it needs the room at least ``min_delta`` above outdoor, a known outdoor
+      temperature and no daylight (sun is a gain the model cannot see);
+    - it ends when heating resumes, the sun rises, a reading is missing for
+      more than ``max_gap_s`` or after ``max_hours``.
+
+    The cooling rate is the least-squares slope of the room temperature over
+    the episode (robust to a sensor that reports in 0.1-0.2 °C steps), and
+    k = rate / mean(room − outdoor).  A room that does not cool at all (warm
+    neighbours, people at home) gives the smallest k, not a rejected episode,
+    so the model is not biased towards the cold nights only.
+    """
+
+    settle_s: float = 3600.0
+    min_hours: float = 2.0
+    max_hours: float = 8.0
+    min_delta: float = 5.0
+    max_gap_s: float = 600.0
+
+    last_heat: Optional[float] = None
+    start_time: Optional[float] = None
+    last_time: float = 0.0
+    n: int = 0
+    sum_t: float = 0.0
+    sum_v: float = 0.0
+    sum_tt: float = 0.0
+    sum_tv: float = 0.0
+    sum_delta: float = 0.0
+    sum_outdoor: float = 0.0
+
+    def _reset(self) -> None:
+        self.start_time = None
+        self.n = 0
+        self.sum_t = self.sum_v = self.sum_tt = self.sum_tv = self.sum_delta = self.sum_outdoor = 0.0
+
+    def _finish(self) -> Optional[tuple[float, float, dict[str, float]]]:
+        """(k 1/h, mean outdoor, details) of the episode so far, if it is long enough."""
+        start, n = self.start_time, self.n
+        hours = (self.last_time - start) / 3600.0 if start is not None else 0.0
+        result = None
+        if start is not None and n >= 3 and hours >= self.min_hours:
+            den = n * self.sum_tt - self.sum_t**2
+            if den > 0:
+                slope = (n * self.sum_tv - self.sum_t * self.sum_v) / den  # °C/h
+                delta = self.sum_delta / n
+                k = max(-slope, 0.0) / delta
+                result = (
+                    k,
+                    self.sum_outdoor / n,
+                    {"hours": round(hours, 2), "rate": round(-slope, 3), "delta": round(delta, 1)},
+                )
+        self._reset()
+        return result
+
+    def update(
+        self,
+        now: float,
+        room: Optional[float],
+        outdoor: Optional[float],
+        heating: bool,
+        daylight: Optional[bool] = None,
+    ) -> Optional[tuple[float, float, dict[str, float]]]:
+        """Return (k, mean outdoor, details) when an episode completes.
+
+        ``heating`` is true while heat can reach the rooms: heating enabled
+        (the pump runs) or the burner on outside hot water.
+        """
+        if self.last_heat is None:
+            self.last_heat = now  # unknown history: wait the settle time
+        if heating:
+            self.last_heat = now
+        valid = (
+            not heating
+            and room is not None
+            and outdoor is not None
+            and daylight is not True
+            and now - self.last_heat >= self.settle_s
+            and room - outdoor >= self.min_delta
+        )
+        gap = self.start_time is not None and now - self.last_time > self.max_gap_s
+        if self.start_time is not None and (not valid or gap):
+            done = self._finish()
+            if valid:  # after a gap: a new episode starts from this reading
+                self._add(now, room, outdoor)  # type: ignore[arg-type]
+            return done
+        if not valid:
+            return None
+        self._add(now, room, outdoor)  # type: ignore[arg-type]
+        if self.last_time - self.start_time >= self.max_hours * 3600.0:  # type: ignore[operator]
+            return self._finish()
+        return None
+
+    def _add(self, now: float, room: float, outdoor: float) -> None:
+        if self.start_time is None:
+            self.start_time = now
+        t = (now - self.start_time) / 3600.0
+        self.n += 1
+        self.sum_t += t
+        self.sum_v += room
+        self.sum_tt += t * t
+        self.sum_tv += t * room
+        self.sum_delta += room - outdoor
+        self.sum_outdoor += outdoor
+        self.last_time = now
 
 
 @dataclass
@@ -282,10 +453,12 @@ def presence_snapshot(
     persons: dict[str, PersonTracker], empty_since: Optional[datetime], cfg: PlannerConfig
 ) -> PresenceSnapshot:
     states = [p.home for p in persons.values()]
-    if not states or all(s is None for s in states):
-        return PresenceSnapshot(anyone_home=None)
     if any(s for s in states):
         return PresenceSnapshot(anyone_home=True)
+    if not states or any(s is None for s in states):
+        # somebody unknown (phone offline, entity unavailable) counts as home:
+        # the house is empty only when everybody is known to be away
+        return PresenceSnapshot(anyone_home=None)
     etas = []
     distances = []
     for p in persons.values():

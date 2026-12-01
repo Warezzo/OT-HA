@@ -66,6 +66,12 @@ _spec = importlib.util.spec_from_file_location(
 controller = importlib.util.module_from_spec(_spec)
 sys.modules["controller"] = controller
 _spec.loader.exec_module(controller)  # type: ignore[union-attr]
+_pspec = importlib.util.spec_from_file_location(
+    "sim_planner", ROOT / "custom_components" / "otgateway_thermostat" / "planner.py"
+)
+planner = importlib.util.module_from_spec(_pspec)
+sys.modules["sim_planner"] = planner
+_pspec.loader.exec_module(planner)  # type: ignore[union-attr]
 
 DT = 10.0  # simulation step, seconds
 CONTROL_S = 30.0  # controller period, as in the integration
@@ -408,13 +414,17 @@ def controller_config(mod, profile: Profile, design: float, **overrides):
 def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days: float = 5.0,
         profile: str | Profile = "radiators", design_flow_temp: float | None = None, design_error: float = 0.0,
         module=None, setback: bool = False, fixed_flow: float | None = None, sensor: RoomSensor | None = None,
-        **overrides) -> dict:
+        cooling: bool = False, **overrides) -> dict:
     """Simulate ``days`` and return statistics of all days but the first.
 
     ``mode``: ``controller`` or ``fixed`` (constant flow ``fixed_flow`` with an
     on/off room thermostat ±0.3 °C, the usual setup without weather compensation).
     ``design_error`` shifts the design flow given to the controller (an
     installer's estimate that is off).
+    ``cooling`` runs the free-cooling model as the integration does (daylight
+    = the hours with sun), on the sensor and, for reference, on the true air
+    temperature, and records how well each episode was predicted by the model
+    learned on the episodes before it.
     """
     prof = PROFILES[profile] if isinstance(profile, str) else profile
     mod = module or controller
@@ -443,6 +453,10 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     last_written = None
     modes: dict[str, float] = {}
     room_min = room_max = None
+    settle = (4 if prof.house.emitter == "underfloor" else 1) * 3600.0
+    cool_tr, cool_true = planner.CoolingTracker(settle_s=settle), planner.CoolingTracker(settle_s=settle)
+    cool_model, cool_model_true = planner.CoolingModel(), planner.CoolingModel()
+    cool_episodes: list[dict] = []
     while t < end:
         out = outdoor_profile(t / 3600, mean_out, amp)
         if setback:
@@ -472,6 +486,19 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
                     min_flow_temp=prof.boiler.min_flow, max_flow_temp=prof.boiler.max_flow,
                 ))
                 enabled, setpoint = res.heating_enabled, res.flow_setpoint
+                if cooling:
+                    heating = enabled or (plant.s.burner and not plant.s.dhw)
+                    hour = (t / 3600) % 24
+                    daylight = 7.0 <= hour <= 17.0
+                    ep = cool_tr.update(t, measured, round(out, 1), heating, daylight)
+                    if ep is not None:
+                        k, ep_out, det = ep
+                        predicted = cool_model.rate(ep_out, 0.0) * det["delta"] if cool_model.known() else None
+                        used = cool_model.record(k, ep_out)
+                        cool_episodes.append({**det, "k": k, "predicted_rate": predicted, "used": used})
+                    ep = cool_true.update(t, room, round(out, 1), heating, daylight)
+                    if ep is not None:
+                        cool_model_true.record(ep[0], ep[1])
                 if (enabled, setpoint) != last_written:
                     setpoint_writes += 1
                     last_written = (enabled, setpoint)
@@ -529,6 +556,10 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
             low_load_run_overshoot=getattr(ctrl.params, "low_load_run_overshoot", None),
             exponent=prof.house.exponent,
         )
+    if cooling:
+        res["cooling_episodes"] = cool_episodes
+        res["cooling_k"] = cool_model.rate(mean_out, 0.0) if cool_model.known() else None
+        res["cooling_k_true_air"] = cool_model_true.rate(mean_out, 0.0) if cool_model_true.known() else None
     if setback:
         res["recovery_min"] = [round(x) for x in recover_minutes]
         res["morning_overshoot"] = [round(x, 2) for x in overshoots]

@@ -55,9 +55,27 @@ The **heat-up rate** is learned from real episodes. Once a band has 3 episodes, 
 - the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
 - unknown bands fall back to the mean of the known ones, then to the configured default.
 
+### Free cooling (observation only)
+
+How fast the house cools with the heating off, measured on nights and absences and shown as the **house time constant** sensor. Nothing uses it to control yet.
+
+```
+room falls at  k · (room − outdoor) °C/h        time constant = 1 / k hours
+```
+
+- an episode starts 1 h after the last heating (4 h underfloor: the emitters keep giving off heat), with the sun down (`sun.sun`), the room at least 5 °C above outdoor and both temperatures known;
+- heating is "heating enabled" (the pump runs) or the burner on outside hot water;
+- it ends when heating resumes, at sunrise, after 10 min without a step, or after 8 h; it counts if it lasted at least 2 h;
+- k = least-squares slope of the room temperature over the episode / mean (room − outdoor); a room that does not cool gives the smallest k (300 h), not a rejected episode;
+- per outdoor band, with the same outlier rules as the heat-up rate (an open window is an outlier once a band has 3 episodes).
+
+It is an effective time constant: internal gains, the walls still warm from the day and, in a flat, the neighbours make it longer than the envelope alone. In the simulation the sensor (0.1 °C steps) gives the same value as the true air temperature within 10 %, and the value learned on earlier nights predicts the next night's cooling rate within 25 %. With a short eco setback in cold weather the room reaches eco in 1–2 h, so most episodes come from mild nights, long setbacks and absences.
+
 ### Presence and arrival
 
-Each `person.*` is either home, away (`not_home` or any other zone) or unknown. Unknown counts as home.
+Each `person.*` is either home, away (`not_home` or any other zone) or unknown. Unknown counts as home: the house is empty only when everybody is known to be away.
+
+An override keeps the time it was made across a restart (`override_created`), so one made at home stays dropped while the house is empty. An override restored from before 0.6 counts as made at home.
 
 The away temperature applies when everybody is away for longer than `away_delay`.
 
@@ -207,6 +225,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 - the low-load floor raise, threshold and run overshoot;
 - the integral;
 - the heat-up model;
+- the free-cooling model;
 - since when the house has been empty (presence), so a restart or reload does not start the away delay over.
 
 It is saved at most every 10 minutes, on shutdown and before every backup (`backup.py`, Home Assistant's pre-backup hook), included in backups, and deleted when the integration is removed. A stored empty-since time is used only if the house is still empty at the first presence reading after start.

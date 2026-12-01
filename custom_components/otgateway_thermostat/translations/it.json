@@ -42,11 +42,11 @@
       },
       "learning": {
         "title": "Stato apprendimento",
-        "description": "**Adesso:** {state}\n\n**Curva climatica** — affidabilità {confidence}, appresa in {hours} di stanza stabile, temperature esterne viste {outdoor}, ultimo aggiornamento {last}.\n\nPendenza {gain}, offset {offset}, correzione residua {integral}.\n\nMandata per 20 °C in stanza: {curve}\n\n**Velocità di riscaldamento** (usata da preriscaldamento e arrivo, {episodes} riscaldamenti misurati): {rates}\n\nLa curva impara quando la stanza è stabile vicino al target (entro 0,3 °C da almeno 1 ora), oppure da finestre di 2 ore in cui la stanza resta in media entro 0,3 °C dal target senza derivare; mai nelle 4 ore dopo un cambio di target. È in gran parte appresa dopo 15–30 ore stabili (2–4 giorni di uso normale); pendenza e offset si affinano in 1–3 settimane man mano che cambia la temperatura esterna, e continua ad adattarsi durante la stagione. Affidabilità: 50 % ore apprese (piena a 24 h), 30 % ampiezza delle temperature esterne viste (piena a 8 °C), 20 % correzione residua piccola.",
+        "description": "**Adesso:** {state}\n\n**Curva climatica** — affidabilità {confidence}, appresa in {hours} di stanza stabile, temperature esterne viste {outdoor}, ultimo aggiornamento {last}.\n\nPendenza {gain}, offset {offset}, correzione residua {integral}.\n\nMandata per 20 °C in stanza: {curve}\n\n**Velocità di riscaldamento** (usata da preriscaldamento e arrivo, {episodes} riscaldamenti misurati): {rates}\n\n**Costante di tempo della casa** (raffreddamento a riscaldamento spento, misurata in {cooling_episodes} notti o assenze, per ora non usata per regolare): {cooling}\n\nLa curva impara quando la stanza è stabile vicino al target (entro 0,3 °C da almeno 1 ora), oppure da finestre di 2 ore in cui la stanza resta in media entro 0,3 °C dal target senza derivare; mai nelle 4 ore dopo un cambio di target. È in gran parte appresa dopo 15–30 ore stabili (2–4 giorni di uso normale); pendenza e offset si affinano in 1–3 settimane man mano che cambia la temperatura esterna, e continua ad adattarsi durante la stagione. Affidabilità: 50 % ore apprese (piena a 24 h), 30 % ampiezza delle temperature esterne viste (piena a 8 °C), 20 % correzione residua piccola.",
         "data": {
           "learning_enabled": "Autotaratura della curva",
           "reset_curve": "Azzera la curva appresa",
-          "reset_heat_up": "Azzera la velocità di riscaldamento appresa",
+          "reset_heat_up": "Azzera le velocità di riscaldamento e raffreddamento apprese",
           "reset_boiler": "Azzera l'adattamento alla caldaia"
         },
         "data_description": {
@@ -236,6 +236,9 @@
       },
       "heat_up_rate": {
         "name": "Velocità di riscaldamento appresa"
+      },
+      "house_time_constant": {
+        "name": "Costante di tempo della casa"
       },
       "arrival_eta": {
         "name": "Arrivo stimato tra"

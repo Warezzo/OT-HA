@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from contextlib import suppress
+from datetime import UTC, datetime
 from typing import Any
 
 from homeassistant.components.climate import (
@@ -26,6 +27,7 @@ PRESET_NONE = "none"
 ATTR_MANUAL_TARGET = "manual_target"
 ATTR_OVERRIDE_TARGET = "override_target"
 ATTR_OVERRIDE_UNTIL = "override_until"
+ATTR_OVERRIDE_CREATED = "override_created"
 
 TO_HA = {HVAC_OFF: HVACMode.OFF, HVAC_HEAT: HVACMode.HEAT, HVAC_AUTO: HVACMode.AUTO}
 FROM_HA = {v: k for k, v in TO_HA.items()}
@@ -94,9 +96,18 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
                 t.manual_target = float(manual)
         if attrs.get(ATTR_OVERRIDE_TARGET) is not None and t.hvac_mode == HVAC_AUTO:
             until = dt_util.parse_datetime(attrs[ATTR_OVERRIDE_UNTIL]) if attrs.get(ATTR_OVERRIDE_UNTIL) else None
+            # when it was made decides whether an empty house drops it: keep the
+            # original time, never the restart time (that would turn an override
+            # made at home into one made while away, and heat the empty house).
+            # States from before 0.6 have no time: treat them as made at home.
+            created = (
+                dt_util.parse_datetime(attrs[ATTR_OVERRIDE_CREATED]) if attrs.get(ATTR_OVERRIDE_CREATED) else None
+            )
+            if created is None or created.tzinfo is None:
+                created = datetime.min.replace(tzinfo=UTC)
             if until is None or until > dt_util.utcnow():
                 with suppress(TypeError, ValueError):
-                    t.override = Override(float(attrs[ATTR_OVERRIDE_TARGET]), until, dt_util.utcnow())
+                    t.override = Override(float(attrs[ATTR_OVERRIDE_TARGET]), until, created)
         preset = attrs.get("preset_mode")
         t.preset = preset if preset in PRESET_KEYS else None
 
@@ -145,6 +156,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
             ATTR_MANUAL_TARGET: t.manual_target,
             ATTR_OVERRIDE_TARGET: ov.target if ov else None,
             ATTR_OVERRIDE_UNTIL: ov.until.isoformat() if ov and ov.until else None,
+            ATTR_OVERRIDE_CREATED: ov.created.isoformat() if ov and ov.created else None,
             "preheat_start": d.preheat_start.isoformat() if d and d.preheat_start else None,
             "anyone_home": t.presence.anyone_home,
             "arrival_eta_min": r(t.presence.eta_min, 0),

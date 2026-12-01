@@ -42,11 +42,11 @@
       },
       "learning": {
         "title": "Learning status",
-        "description": "**Now:** {state}\n\n**Heating curve** — confidence {confidence}, learned for {hours} of stable room, outdoor range seen {outdoor}, last update {last}.\n\nSlope {gain}, offset {offset}, residual correction {integral}.\n\nFlow for 20 °C in the room: {curve}\n\n**Heat-up rate** (used by pre-heat and arrival, {episodes} warm-ups measured): {rates}\n\nThe curve learns while the room is stable near the target (within 0.3 °C for at least 1 h), or from 2 h windows in which the room stays on average within 0.3 °C of the target without drifting; never in the 4 h after a target change. It is mostly learned after 15–30 stable hours (2–4 days of normal use); slope and offset keep refining over 1–3 weeks as the outdoor temperature varies, and it keeps adapting through the season. Confidence: 50 % learned hours (full at 24 h), 30 % outdoor range (full at 8 °C), 20 % small residual correction.",
+        "description": "**Now:** {state}\n\n**Heating curve** — confidence {confidence}, learned for {hours} of stable room, outdoor range seen {outdoor}, last update {last}.\n\nSlope {gain}, offset {offset}, residual correction {integral}.\n\nFlow for 20 °C in the room: {curve}\n\n**Heat-up rate** (used by pre-heat and arrival, {episodes} warm-ups measured): {rates}\n\n**House time constant** (free cooling with the heating off, measured on {cooling_episodes} nights or absences, not used to control yet): {cooling}\n\nThe curve learns while the room is stable near the target (within 0.3 °C for at least 1 h), or from 2 h windows in which the room stays on average within 0.3 °C of the target without drifting; never in the 4 h after a target change. It is mostly learned after 15–30 stable hours (2–4 days of normal use); slope and offset keep refining over 1–3 weeks as the outdoor temperature varies, and it keeps adapting through the season. Confidence: 50 % learned hours (full at 24 h), 30 % outdoor range (full at 8 °C), 20 % small residual correction.",
         "data": {
           "learning_enabled": "Self-tuning of the curve",
           "reset_curve": "Reset the learned curve",
-          "reset_heat_up": "Reset the learned heat-up rate",
+          "reset_heat_up": "Reset the learned heat-up and cooling rates",
           "reset_boiler": "Reset the boiler adaptation"
         },
         "data_description": {
@@ -236,6 +236,9 @@
       },
       "heat_up_rate": {
         "name": "Learned heat-up rate"
+      },
+      "house_time_constant": {
+        "name": "House time constant"
       },
       "arrival_eta": {
         "name": "Arrival ETA"

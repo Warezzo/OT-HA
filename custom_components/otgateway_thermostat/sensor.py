@@ -93,6 +93,16 @@ SENSORS: tuple[OTGSensorDescription, ...] = (
         value_fn=lambda t: t.heat_up_rate,
     ),
     OTGSensorDescription(
+        key="house_time_constant",
+        translation_key="house_time_constant",
+        device_class=SensorDeviceClass.DURATION,
+        native_unit_of_measurement=UnitOfTime.HOURS,
+        state_class=SensorStateClass.MEASUREMENT,
+        entity_category=EntityCategory.DIAGNOSTIC,
+        value_fn=lambda t: t.house_time_constant,
+        attrs_fn=lambda t: t.cooling_report(),
+    ),
+    OTGSensorDescription(
         key="arrival_eta",
         translation_key="arrival_eta",
         device_class=SensorDeviceClass.DURATION,
@@ -236,7 +246,7 @@ class OTGSensor(OTGThermostatEntity, SensorEntity):
             "curve_gain", "curve_offset", "integral", "curve_at_20", "low_load_raise", "low_load_threshold",
             "low_load_run_overshoot",
             "heat_up_rate_below_5", "heat_up_rate_5_12", "heat_up_rate_above_12", "heat_up_episodes",
-            "heat_up_rejected",
+            "heat_up_rejected", "cooling_rate_now",
         }
     )
 

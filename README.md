@@ -137,9 +137,10 @@ The first section shows what has been learned so far:
 - the learned hours and the outdoor range seen;
 - slope, offset and residual correction;
 - the flow the curve gives at −5…15 °C outdoor;
-- the learned heat-up rates.
+- the learned heat-up rates;
+- the house time constant (free cooling), per outdoor band.
 
-From here you can turn self-tuning on or off and reset the curve, the heat-up rate and the boiler adaptation (low-load floor, threshold and run overshoot, for example after replacing the boiler) separately.
+From here you can turn self-tuning on or off and reset the curve, the heat-up and cooling rates and the boiler adaptation (low-load floor, threshold and run overshoot, for example after replacing the boiler) separately.
 
 ### Boiler and control
 
@@ -193,6 +194,7 @@ Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 1
 |---|---|---|
 | **Heating curve** (slope and offset) | While the room is stable near the target (within 0.3 °C, trend below 0.15 °C/h, for at least 1 h), or from 2-hour windows in which the room cycles around the target (mean within 0.3 °C, no drift, little low load). Never in the 4 h after a target change, during hot water or without an outdoor temperature | Mostly learned after **15–30 stable hours** (2–4 days of normal use). Slope and offset are refined over **1–3 weeks** as the outdoor temperature varies, and the curve keeps adapting through the season |
 | **Heat-up rate** (for pre-heat and arrival) | Every warm-up of at least 1 °C that reaches the target, per outdoor band (< 5, 5–12, ≥ 12 °C) | Usable after the first warm-up in a band, settled after **3–5** warm-ups |
+| **House time constant** (free cooling, observation only) | Nights and absences with the heating off: from 1 h after the last heating (4 h underfloor), with the sun down, the room at least 5 °C above outdoor, for at least 2 h | One value per night (or per 8 h). Not used to control yet: it shows how fast the house cools, for a later optimum stop |
 | **Minimum stable flow** (low load) | When the boiler stops by itself during a cycle (+1 °C), or after 6 clean cycles (−1 °C) | A few cycles |
 
 In the closed-loop simulation (seven house and boiler profiles, see `tests/simulation.py`), a design point 10 °C off is corrected to within 3 °C in 12 days with radiators and a boiler that modulates, and with underfloor heating. A curve set 10 °C too high is also corrected with thermostatic valves, a very light (timber) house or a boiler with a high minimum power, through the 2-hour windows. Two cases still learn poorly: a curve set too low with thermostatic valves (the offset is learned, the slope stays about 4 °C off at 3 °C), and a boiler whose minimum power is above the load, where low load hides the curve error: set the design point carefully in those cases. A real house can be faster or slower.
@@ -203,7 +205,7 @@ The **Curve learning** sensor shows the current state (*learning*, or what it is
 - 20 % from how small the residual correction is.
 
 **Storage**
-- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral, the heat-up rates and since when the house has been empty. It is written at most every 10 minutes, at shutdown and right before every Home Assistant backup, so backups always contain the latest values.
+- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral, the heat-up rates, the house time constant and since when the house has been empty. It is written at most every 10 minutes, at shutdown and right before every Home Assistant backup, so backups always contain the latest values.
 - **Thermostat state:** mode, manual target and any active override are restored from the climate entity state.
 - **Settings:** in the config entry (`/config/.storage/core.config_entries`).
 - **Removal:** removing the integration deletes the learned data.
@@ -225,7 +227,7 @@ The room target is chosen in this order (highest priority first):
 
 In auto mode:
 - choosing the preset **none** cancels an override;
-- unknown presence (for example a phone without data) counts as *home*, so you never end up in a cold house by mistake.
+- unknown presence (for example a phone without data) counts as *home*, also when the other people are away, so you never end up in a cold house by mistake.
 
 ## Entities
 
@@ -246,7 +248,8 @@ In auto mode:
 | Curve learning | `learning` or the reason it is waiting. Attributes: the full learning report |
 | Curve learning confidence | 0–100 % |
 | Learned curve gain/offset, heat-up rate, minimum stable flow, integral | Diagnostics |
-| Reset learned curve | Button: resets the learned curve and heat-up rate |
+| House time constant | Hours, diagnostics. Attributes: current cooling rate with the heating off, time constant per outdoor band, episodes, the last episode |
+| Reset learned curve | Button: resets the learned curve, heat-up and cooling rates |
 
 ## Migrating existing automations
 
