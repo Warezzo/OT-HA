@@ -17,7 +17,9 @@ Control chain
 3. **Dynamic flow.** A proportional term acts on the *predicted* error, so
    the flow rises while the room falls behind and is reduced early while the
    room is already climbing towards the target (no overshoot after a
-   set-back).  An integral term, active only near the target and only when
+   set-back).  A warm-up boost lifts the flow while the room is far below
+   target; it rises at once and, below target, falls at a bounded rate so
+   the boiler does not stop and restart while the walls are still cold.  An integral term, active only near the target and only when
    the trend is not already closing the gap, removes the residual error.
    The result is the "requested flow temperature", a continuous value that
    may be lower than what the boiler can deliver.
@@ -106,6 +108,9 @@ class ControllerConfig:
     warm_up_start: float = 0.1  # predicted error where the warm-up boost starts
     warm_up_full: float = 0.6  # predicted error where the boost is complete
     max_boost: float = 20.0  # max °C added on top of the curve by the correction
+    # the boost rises at once but falls by at most max_boost over this many
+    # prediction horizons while the room is below target (no relapse after landing)
+    warm_up_release_horizons: float = 4.0
     filter_time_s: float = 300.0  # smoothing of the requested flow (sensor noise)
 
     # Outdoor temperature seen by the curve: mix of actual and attenuated
@@ -326,6 +331,7 @@ class _State:
     filtered: Optional[float] = None
     learning: LearningState = LearningState.HEATING_OFF
     outdoor_att: Optional[float] = None
+    boost: float = 0.0  # warm-up boost applied at the last step (released at a bounded rate)
 
     heating_on: bool = False
     heating_changed_at: float = -1e9
@@ -480,6 +486,7 @@ class HeatingController:
             st.stable_since = None
             st.filtered = None
             st.last_target = inp.target
+            st.boost = 0.0
             # the room peak and length of a cycle started under another target
             # say nothing about the run flow: drop them
             st.cycle_started_at = None
@@ -510,6 +517,7 @@ class HeatingController:
             st.low_load = False
             st.phase_on = False
             st.blocked = False
+            st.boost = 0.0
             self._set_heating(False, now)
             return ControlOutput(
                 heating_enabled=False, flow_setpoint=self._setpoint(low, now, force=True), mode=ControlMode.OFF
@@ -552,7 +560,7 @@ class HeatingController:
         # the proportional term reacts to the trend.
         gap = min(error, error_pred)
         ramp = (gap - cfg.warm_up_start) / max(cfg.warm_up_full - cfg.warm_up_start, 0.1)
-        boost = cfg.max_boost * min(max(ramp, 0.0), 1.0)
+        boost_ramp = cfg.max_boost * min(max(ramp, 0.0), 1.0)
 
         # ---- overshoot protection (actual or predicted)
         if not st.blocked and (
@@ -570,6 +578,7 @@ class HeatingController:
         else:
             floor = threshold = low
         burner_limited = cfg.low_load_enabled and self.params.low_load_threshold > 0
+        boost = self._release_boost(inp, boost_ramp, error, outdoor, burner_limited, dt)
 
         # ---- conditional integral (only near target, not when the trend already closes the gap)
         correction = self._correction(p_term, st.integral, boost)
@@ -605,7 +614,8 @@ class HeatingController:
             st.filtered += alpha * (raw - st.filtered)
         requested = st.filtered
 
-        self._watch_flame(inp, requested, low, threshold, boost, now, dt)
+        # the stateless ramp: a held boost must not hide a burner cycling by itself
+        self._watch_flame(inp, requested, low, threshold, boost_ramp, now, dt)
 
         common = {
             "requested_flow": requested,
@@ -707,6 +717,40 @@ class HeatingController:
             phase_remaining_s=max(0.0, st.phase_end - now),
             **common,
         )
+
+    def _release_boost(
+        self, inp: ControlInput, ramp: float, error: float, outdoor: float, burner_limited: bool, dt: float
+    ) -> float:
+        """Warm-up boost actually applied: it rises at once, it falls at a bounded rate.
+
+        The ramp follows the smaller of the actual and predicted gap, so during a
+        warm-up the fast-rising air makes it collapse from full to zero in a few
+        minutes with the room still below target.  The setpoint then drops far
+        below the water temperature (the boiler stops) while the walls are still
+        cold: the air falls back, the ramp re-arms at full and the boiler
+        restarts - several starts per warm-up and hours of oscillation.
+
+        Below target the boost therefore falls by at most ``max_boost`` over
+        ``warm_up_release_horizons`` prediction horizons, never above the share
+        of the design load (target - outdoor over the design difference: in mild
+        weather the cold walls need little extra and a long tail overshoots).
+        It is released at once when the room reaches target or heating is
+        blocked, and never held on a burner-limited boiler, where any flow
+        above the threshold makes the boiler cycle by itself.
+        """
+        cfg = self.cfg
+        st = self.state
+        if st.blocked:
+            boost = 0.0
+        elif burner_limited or ramp >= st.boost or error <= 0 or cfg.warm_up_release_horizons <= 0:
+            boost = ramp
+        else:
+            release_s = max(cfg.warm_up_release_horizons * cfg.prediction_horizon_min * 60.0, 60.0)
+            share = (inp.target - outdoor) / max(cfg.design_room_temp - cfg.design_outdoor_temp, 1.0)
+            held = min(st.boost - cfg.max_boost * dt / release_s, cfg.max_boost * min(max(share, 0.0), 1.0))
+            boost = max(ramp, held)
+        st.boost = boost
+        return boost
 
     def _phase_times(self, duty: float) -> Optional[tuple[float, float]]:
         """(on, off) seconds whose average is ``duty``, or None to stay on.

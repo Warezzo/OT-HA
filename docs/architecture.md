@@ -109,7 +109,10 @@ The initial `gain` passes through the design point (design outdoor temperature, 
 trend      = least-squares slope of the room temperature over 30 min (60 min underfloor), °C/h, clamped ±3
 predicted  = room + clamp(trend · horizon, ±1 °C)
 P          = kp · (target − predicted)
-boost      = max_boost · ramp(min(target − room, target − predicted); 0.1 → 0.6 °C)
+ramp       = max_boost · ramp(min(target − room, target − predicted); 0.1 → 0.6 °C)
+boost      = ramp when it rises, at target, when blocked, or on a burner-limited boiler;
+             otherwise max(ramp, min(previous − max_boost · dt / (4 · horizon),
+                                     max_boost · clamp((target − outdoor) / (design room − design outdoor), 0, 1)))
 I         += kp · error · dt / Ti        only if |error| < 1 °C, the trend is not already closing the gap,
                                          not blocked, no DHW, and the output is not saturated:
                                            upward:   curve + correction ≥ max flow, or correction = +max_boost
@@ -121,6 +124,8 @@ if boost > 0: correction = max(correction, boost)
 correction = clamp(correction, ±max_boost)
 requested  = first-order filter (5 min) of curve + correction    (reset on target change)
 ```
+
+The boost rises at once but, below target, falls by at most max_boost over four prediction horizons (2 h with radiators). The ramp alone collapses from full to zero in a few minutes during a fast warm-up, because the predicted gap closes long before the air arrives: the setpoint then dropped below the water temperature, the boiler stopped, the still-cold walls pulled the air back and the ramp restarted at full (4–6 burner starts per warm-up in the simulation). The held tail is capped by the share of the design load, since in mild weather the walls need little extra. Burner-limited detection keeps using the ramp, so a held boost cannot hide a boiler that cycles by itself.
 
 Overshoot block: when room ≥ target + 0.4, or room ≥ target and predicted ≥ target + 0.4. It is released at target + 0.1 once the prediction is back below target + 0.4.
 

@@ -271,6 +271,63 @@ def test_boost_still_works_after_setback():
     assert out.boost == pytest.approx(ctrl.cfg.max_boost)
 
 
+def _fast_warm_up(ctrl, outdoor=0.0, rate=3.0, start=18.0, until=19.6, **kw):
+    """Air rising fast towards 20 °C (hot radiators, cold walls): the predicted gap closes early."""
+    t, outs, room = 0.0, [], start
+    while room < until:
+        outs.append(ctrl.step(inp(t, room=round(room, 2), outdoor=outdoor, min_flow=30, **kw)))
+        t += 30
+        room += rate * 30 / 3600
+    return outs, t
+
+
+def test_boost_falls_gradually_after_a_fast_warm_up():
+    """The ramp collapses as soon as the forecast says "arriving": the applied boost must not."""
+    ctrl = make(low_load_enabled=False, learning_enabled=False)
+    outs, _ = _fast_warm_up(ctrl)
+    cfg = ctrl.cfg
+    assert outs[0].boost == pytest.approx(cfg.max_boost)
+    step = cfg.max_boost * 30 / (cfg.warm_up_release_horizons * cfg.prediction_horizon_min * 60)
+    for a, b in zip(outs, outs[1:], strict=False):
+        assert b.boost >= a.boost - step - 1e-9
+    last = outs[-1]
+    assert last.room_predicted >= 20.0  # the stateless ramp would be 0 here
+    assert last.boost > cfg.max_boost * 0.75
+    assert last.requested_flow > last.curve_flow + 10
+
+
+def test_held_boost_is_released_at_target():
+    ctrl = make(low_load_enabled=False, learning_enabled=False)
+    _, t = _fast_warm_up(ctrl)
+    out = ctrl.step(inp(t, room=20.0, outdoor=0.0, min_flow=30))
+    assert out.boost == 0.0
+
+
+def test_held_boost_is_capped_in_mild_weather():
+    """At 15 °C outside the walls need little extra: the tail is capped by the share of the design load."""
+    ctrl = make(low_load_enabled=False, learning_enabled=False)  # design 20 °C room / 0 °C outdoor
+    outs, _ = _fast_warm_up(ctrl, outdoor=15.0)
+    assert outs[0].boost == pytest.approx(ctrl.cfg.max_boost)
+    assert outs[-1].boost <= ctrl.cfg.max_boost * (20.0 - 15.0) / 20.0 + 1e-9
+
+
+def test_boost_is_not_held_on_a_burner_limited_boiler():
+    """Any flow above the threshold makes such a boiler cycle by itself: the stateless ramp applies."""
+    ctrl = make(learning_enabled=False)
+    ctrl.params.low_load_threshold = 15.0
+    outs, _ = _fast_warm_up(ctrl)
+    assert outs[0].boost == pytest.approx(ctrl.cfg.max_boost)
+    assert outs[-1].boost == 0.0
+
+
+def test_held_boost_is_forgotten_when_heating_is_switched_off():
+    ctrl = make(low_load_enabled=False, learning_enabled=False)
+    _, t = _fast_warm_up(ctrl)
+    assert ctrl.state.boost > 0
+    ctrl.step(inp(t, room=19.6, outdoor=0.0, enabled=False))
+    assert ctrl.state.boost == 0.0
+
+
 # ---- properties from the external review (0.5.0)
 
 def test_flow_can_go_below_curve_when_room_above_target():
