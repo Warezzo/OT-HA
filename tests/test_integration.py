@@ -510,6 +510,29 @@ async def test_burner_starts_counted_without_hot_water(hass: HomeAssistant, mqtt
     assert hass.states.get("sensor.otgateway_smart_thermostat_burner_starts_last_hour").state == "2"
 
 
+async def test_short_hot_water_draw_between_steps_reaches_the_controller(hass: HomeAssistant, mqtt_mock) -> None:
+    """A draw shorter than the control interval (washing hands) must not look like the burner cycling."""
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+    await t.async_step()
+    assert t.controller.state.dhw_seen_at < 0
+
+    async def state(flame: bool, dhw: bool = False) -> None:
+        data = json.loads(json.dumps(STATE))
+        data["slave"]["flame"] = flame
+        data["slave"]["dhw"]["active"] = dhw
+        async_fire_mqtt_message(hass, f"{PREFIX}/state", json.dumps(data))
+        await hass.async_block_till_done()
+
+    await state(True, dhw=True)
+    await state(False)  # draw over before the next step; the burner pauses
+    await t.async_step()
+    seen = t.controller.state.dhw_seen_at
+    assert seen > 0
+    await t.async_step()  # nothing new: not reported again
+    assert t.controller.state.dhw_seen_at == seen
+
+
 async def test_power_from_gateway_limits(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, mqtt_mock)
     data = json.loads(json.dumps(STATE))

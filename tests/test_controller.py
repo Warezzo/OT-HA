@@ -474,6 +474,48 @@ def test_real_cycle_after_hot_water_is_still_seen():
     assert ctrl.state.burn_cycle
 
 
+def test_hot_water_does_not_eat_the_low_load_on_phase():
+    """A combi heats the tap during a draw: the on phase waits instead of running out."""
+    ctrl = make()
+    out, t = _run_to_low_load_on(ctrl, 0.0)
+    planned_end = t + out.phase_remaining_s
+    for _ in range(16):  # 8 minutes of hot water at the start of the on phase
+        t += 30
+        ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True, dhw_active=True))
+    while out.mode == c.ControlMode.LOW_LOAD_ON:
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=12.0, flame=True))
+    assert t >= planned_end + 8 * 60  # the house still gets the whole planned on phase
+
+
+def test_burner_run_after_hot_water_does_not_count_the_draw():
+    """The off phase after a run that stopped by itself follows the heating run, not run + draw."""
+
+    def off_phase(draw_steps):
+        ctrl = make(cycle_period_min=90, min_on_time_min=45)
+        t = 0.0
+        out = ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=False))
+        while out.mode != c.ControlMode.LOW_LOAD_ON:
+            t += 30
+            out = ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=False))
+        for _ in range(draw_steps):
+            t += 30
+            ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=True, dhw_active=True))
+        for _ in range(25):  # the burner waits for the primary circuit to cool
+            t += 30
+            ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=False))
+        for _ in range(10):  # relit for heating
+            t += 30
+            ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=True))
+        t += 30
+        out = ctrl.step(inp(t, room=19.9, outdoor=15.0, flame=False))  # stops by itself
+        assert not out.heating_enabled
+        return out.phase_remaining_s
+
+    # duty about 0.5 here: counting the 10-minute draw would add about 10 minutes of pause
+    assert off_phase(20) == pytest.approx(off_phase(1), abs=60)
+
+
 @pytest.mark.parametrize("duty", [0.15, 0.3, 0.5, 0.7, 0.8, 0.85, 0.9, 0.95])
 def test_phase_times_deliver_the_requested_duty(duty):
     """Minimum on/off times stretch the other phase: the average stays the requested duty."""
