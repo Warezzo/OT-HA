@@ -345,6 +345,7 @@ class _State:
     phase_flame_lost: bool = False
     phase_flame_seen: bool = False
     phase_flame_s: float = 0.0  # flame seconds in the current on phase
+    phase_dhw_s: float = 0.0  # hot-water seconds in the current on phase (no heat to the house)
     phase_flow: Optional[float] = None  # flow of the current/next on phase
     clean_phases: int = 0
     dhw_seen_at: float = -1e9
@@ -815,7 +816,8 @@ class HeatingController:
         """
         cfg = self.cfg
         st = self.state
-        run = max(now - st.heating_changed_at, 60.0)
+        # hot water in the on phase heated the tap, not the house
+        run = max(now - st.heating_changed_at - st.phase_dhw_s, 60.0)
         self._finish_on_phase()
         st.phase_on = False
         st.burn_cycle = True
@@ -869,6 +871,7 @@ class HeatingController:
         st.phase_flame_seen = False
         st.phase_flame_lost = False
         st.phase_flame_s = 0.0
+        st.phase_dhw_s = 0.0
         if phase_flow is not None:
             st.phase_flow = float(round(phase_flow))
 
@@ -886,6 +889,11 @@ class HeatingController:
             # once the burner has been seen burning for heating again
             st.phase_flame_seen = False
             st.phase_flame_lost = False
+            if st.low_load and st.phase_on and st.heating_on:
+                # a combi heats the tap, not the house: the on phase waits, or
+                # a draw would eat it and the full off phase would still follow
+                st.phase_end += dt
+                st.phase_dhw_s += dt
             return
         if not cfg.low_load_adaptive or inp.flame is None:
             return
