@@ -282,3 +282,67 @@ def test_preheat_latch_ignored_for_another_event():
         room=19.5, outdoor=8.0, model=p.HeatUpModel(), cfg=c, preheat_latch=NOW - timedelta(hours=10),
     )
     assert d.reason == p.TargetReason.SCHEDULE_ECO and d.preheat_until is None
+
+
+def test_heat_up_outliers_judged_per_band():
+    """Episodes in another band do not make a band with one episode judge outliers."""
+    m = p.HeatUpModel()
+    for _ in range(3):
+        assert m.record(1.0, 8.0)
+    assert m.record(0.4, 2.0)  # first cold-band episode
+    assert m.record(1.2, 2.0)  # 3x the first one, but the band knows only one episode
+    assert m.rate(2.0, 1.0) == pytest.approx(0.64)
+
+
+def test_heat_up_odd_first_episodes_do_not_lock_the_band():
+    """A band learned on a sunny week recovers once the slower rate keeps coming."""
+    m = p.HeatUpModel()
+    for _ in range(3):
+        assert m.record(3.0, 8.0)
+    assert not m.record(1.0, 8.0)
+    assert not m.record(1.1, 8.0)
+    assert m.record(0.9, 8.0)  # third in a row on the same side: the band restarts
+    assert m.rate(8.0, 1.0) == pytest.approx(1.0)
+    assert m.record(1.2, 8.0)  # and learns normally again
+    assert m.rejected == 2
+
+
+def test_heat_up_outliers_on_both_sides_are_not_a_streak():
+    m = p.HeatUpModel()
+    for _ in range(3):
+        assert m.record(1.0, 8.0)
+    for rate in (3.0, 0.3, 3.0, 0.3, 3.0, 0.3):
+        assert not m.record(rate, 8.0)
+    assert m.rate(8.0, 1.0) == pytest.approx(1.0)
+
+
+def test_heat_up_normal_episode_breaks_the_streak():
+    m = p.HeatUpModel()
+    for _ in range(3):
+        assert m.record(1.0, 8.0)
+    assert not m.record(3.0, 8.0)
+    assert not m.record(3.0, 8.0)
+    assert m.record(1.1, 8.0)
+    assert not m.record(3.0, 8.0)  # the streak starts again
+    assert m.rate(8.0, 1.0) == pytest.approx(1.03)
+
+
+def test_heat_up_streak_survives_a_restart():
+    m = p.HeatUpModel()
+    for _ in range(3):
+        m.record(3.0, 8.0)
+    m.record(1.0, 8.0)
+    m.record(1.0, 8.0)
+    m = p.HeatUpModel.from_dict(m.as_dict())
+    assert m.record(1.0, 8.0)
+    assert m.rate(8.0, 1.0) == pytest.approx(1.0)
+
+
+def test_heat_up_store_without_band_counts():
+    old = {"rates": [None, 1.0, 0.5], "episodes": 5, "rejected": 1}
+    m = p.HeatUpModel.from_dict(old)
+    assert m.counts == [0, 3, 3]
+    assert not m.record(3.0, 8.0)  # still judged as before
+    few = p.HeatUpModel.from_dict({"rates": [None, 1.0, None], "episodes": 1})
+    assert few.counts == [0, 1, 0]
+    assert few.record(3.0, 8.0)

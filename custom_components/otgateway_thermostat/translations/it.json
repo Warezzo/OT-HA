@@ -244,6 +244,7 @@
         "name": "Apprendimento curva",
         "state": {
           "learning": "Sta imparando",
+          "learning_window": "Sta imparando (finestre di 2 ore)",
           "disabled": "Disattivato",
           "heating_off": "Riscaldamento spento",
           "no_room_sensor": "Sensore ambiente assente",

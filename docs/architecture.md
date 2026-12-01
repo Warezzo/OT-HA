@@ -49,7 +49,7 @@ Once started, pre-heat holds until `next_event`. Recomputing the start from the 
 
 `next_event` is the `next_event` attribute of the Schedule helper.
 
-The **heat-up rate** is learned from real episodes. Once a band has a value, episodes below half or above twice that value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up).
+The **heat-up rate** is learned from real episodes. Once a band has 3 episodes, episodes below half or above twice its value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up). Three outliers in a row on the same side mean the house really changed, or the first episodes were the odd ones: the band restarts from their mean, so it cannot lock on a wrong value.
 - an episode starts when the target is at least 1 °C above the room and the room asks for heat (the off phases of low-load cycling count as asking);
 - it ends at target − 0.2 °C, and its average °C/h is stored;
 - the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
@@ -134,6 +134,7 @@ Sun is a known bias: on a sunny day a window can pass with I pushed down by sola
 
 Every step sets a learning state:
 - `learning` when a learning step is taken;
+- `learning_window` while the room is not stable step by step but the last 2-hour window was learned;
 - otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`.
 
 The parameters also record the learned seconds, the outdoor min/max seen while learning and the time of the last learning step.
@@ -142,7 +143,7 @@ The parameters also record the learned seconds, the outdoor min/max seen while l
 confidence = 100 · (0.5 · min(learned_h / 24, 1) + 0.3 · min(outdoor_span / 8, 1) + 0.2 · (1 − min(|I| / 2, 1)))
 ```
 
-Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season. A 2-hour window moves about 40 % of its mean integral, the same rate.
+Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season. A 2-hour window moves 0.002 × 240 ≈ 48 % of its mean integral in one step; the 240 compounded steps of the stable path would move about 38 %. Slightly faster, still well below one, so stable.
 
 ### Modulating or low load
 
