@@ -230,13 +230,18 @@ class HeatUpModel(BandModel):
         self, rate: float, outdoor: Optional[float], gap: Optional[float] = None, hours: Optional[float] = None
     ) -> bool:
         """Add an episode: ``rate`` as measured, ``gap`` the target - room at its start, ``hours`` its length."""
-        if gap is not None and hours is not None and gap > 0 and hours > 0:
-            self.history.append([float(_band(outdoor)), float(gap), float(hours)])
-            del self.history[: -self.HISTORY]
-            self._fit_exponent()
-            # the rate this episode implies for a warm-up of REF_GAP
-            rate = rate * (self.REF_GAP / gap) ** (1.0 - self.exponent)
-        return super().record(rate, outdoor)
+        if gap is None or hours is None or gap <= 0 or hours <= 0:
+            return super().record(rate, outdoor)
+        history, exponent = list(self.history), self.exponent
+        self.history.append([float(_band(outdoor)), float(gap), float(hours)])
+        del self.history[: -self.HISTORY]
+        self._fit_exponent()
+        # the rate this episode implies for a warm-up of REF_GAP
+        if super().record(rate * (self.REF_GAP / gap) ** (1.0 - self.exponent), outdoor):
+            return True
+        # an outlier (sun, an open window) must not move the exponent either
+        self.history, self.exponent = history, exponent
+        return False
 
     def hours_needed(self, gap: float, outdoor: Optional[float], default: float) -> float:
         if gap <= 0:

@@ -257,6 +257,16 @@ def test_heat_up_exponent_survives_a_restart_and_old_stores_load():
     assert len(m.history) == p.HeatUpModel.HISTORY and m.exponent == 1.0
 
 
+def test_heat_up_outlier_does_not_move_the_exponent():
+    m = p.HeatUpModel()
+    for gap in (1.0, 2.0, 3.0, 4.0, 1.5, 3.5):
+        m.record(1.0, 2.0, gap, (gap / 2.0) ** 1.4)
+    before, history = m.exponent, list(m.history)
+    # an open window: a small gap that took forever
+    assert not m.record(0.1, 2.0, 1.0, 10.0)
+    assert m.exponent == before and m.history == history
+
+
 def test_warm_up_tracker_reports_gap_and_length():
     tr = p.WarmUpTracker()
     tr.update(0, 17.0, 20.0, 5.0, True)
