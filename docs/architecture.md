@@ -40,7 +40,8 @@ The planner first works out what would apply if somebody were home (the *home ta
 ### Optimum start
 
 ```
-hours_needed = (comfort − room) / heat_up_rate(outdoor)
+gap          = comfort − room
+hours_needed = (gap / heat_up_rate(outdoor)) · (gap / 2 °C)^(exponent − 1)
 lead         = min(hours_needed + margin, max_lead)
 preheat when now ≥ next_event − lead
 ```
@@ -54,6 +55,13 @@ The **heat-up rate** is learned from real episodes. Once a band has 3 episodes, 
 - it ends at target − 0.2 °C, and its average °C/h is stored;
 - the value is kept per outdoor-temperature band (< 5, 5–12, ≥ 12 °C) with an exponential average (α = 0.3);
 - unknown bands fall back to the mean of the known ones, then to the configured default.
+
+**Gap exponent.** A warm-up is not a straight line: the first degree comes from the air and the furniture, the next ones have to warm walls that cooled during the set-back. In the simulation at 0 °C outdoor the radiator house warmed 1.5 °C in 45 minutes but 4.7 °C in 150–180, the light house 1.3 °C in 20 minutes but 4.2 °C in 255, so one rate learned from a deep night set-back and a shallow day one starts the morning too late and the evening too early. The time is modelled as `gap^exponent`:
+- the band rates are kept for a warm-up of 2 °C: each episode is converted with the current exponent before it enters the band average and the outlier test;
+- the exponent is the least-squares slope of log(time) against log(gap) over the last 12 episodes, within each band (so the outdoor temperature does not leak into it), clamped to 1–2;
+- it needs at least 4 episodes and gaps that really differ; otherwise it is 1, which is the plain `gap / rate`, so a schedule with warm-ups of one size behaves exactly as before.
+
+With comfort at 06:30 after a night at 17 °C and at 17:00 after a day at 19 °C, at 0 °C outdoor, the radiator house now reaches every comfort period (13 of 16 before), the combi every morning (none before), and the light house stops warming 38 minutes early on average (11 now). Gas is unchanged (±0.6 %); in mild weather the gaps are too similar to fit and nothing changes.
 
 ### Free cooling (observation only)
 

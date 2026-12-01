@@ -39,7 +39,7 @@ Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 | Funzione | Cosa fa | Disattivabile |
 |---|---|---|
 | Fasce orarie | Comfort dentro le fasce di un helper **Pianificazione** di Home Assistant, eco fuori | ✓ |
-| Preriscaldamento (partenza ottimizzata) | Accende prima della fascia comfort, così la stanza è calda all'orario. L'anticipo si basa sulla velocità di riscaldamento reale della casa, appresa per fasce di temperatura esterna | ✓ |
+| Preriscaldamento (partenza ottimizzata) | Accende prima della fascia comfort, così la stanza è calda all'orario. L'anticipo si basa sulla velocità di riscaldamento reale della casa, appresa per fasce di temperatura esterna, e su quanto più a lungo dura un recupero da un'attenuazione profonda rispetto a una leggera | ✓ |
 | Modifica temporanea | In modalità auto una temperatura o un preset scelti a mano valgono fino al prossimo cambio di fascia, oppure per un numero di ore impostabile | ✓ |
 | Presenza | Temperatura "fuori casa" quando non c'è nessuno da un certo tempo. Opzionale anche in modalità manuale | ✓ |
 | Riscaldamento per l'arrivo (geofencing) | Riaccende quando qualcuno **sta tornando** e il tempo di arrivo stimato è inferiore al tempo che serve alla casa per scaldarsi. Chi è fermo o si muove lentamente vicino a casa non lo attiva | ✓ |

@@ -180,15 +180,85 @@ class BandModel:
 
 @dataclass
 class HeatUpModel(BandModel):
-    """Learned room heat-up rate (°C/h) per outdoor temperature band."""
+    """Learned room heat-up rate (°C/h) per outdoor temperature band.
+
+    A warm-up is not a straight line: the first degree comes from the air and
+    the furniture, the next ones have to warm walls that cooled during the
+    set-back, so a deep set-back takes more than proportionally longer.  In
+    the simulation (0 °C outdoor) a radiator house warmed 1.5 °C in 45 minutes
+    but 4.7 °C in 150-180.
+    The time is modelled as ``(REF_GAP / rate) · (gap / REF_GAP) ** exponent``:
+    the rate is kept per band at a reference gap of 2 °C, and the exponent is
+    fitted on the last episodes (log time against log gap, within each band).
+    With warm-ups of similar size it cannot be told and stays 1, which is the
+    plain ``gap / rate`` of earlier versions.
+    """
 
     RATE_MIN = 0.1
     RATE_MAX = 6.0
+    REF_GAP = 2.0  # °C: the band rates are rates for a warm-up of this size
+    EXPONENT_MIN = 1.0
+    EXPONENT_MAX = 2.0
+    HISTORY = 12  # episodes kept to fit the exponent
+    MIN_SPREAD = 0.1  # sum of squared log-gap deviations needed to fit it
+
+    # (band, gap °C, hours) of the last episodes
+    history: list[list[float]] = field(default_factory=list)
+    exponent: float = 1.0
+
+    def _fit_exponent(self) -> None:
+        by_band: dict[int, list[tuple[float, float]]] = {}
+        for band, gap, hours in self.history:
+            if gap > 0 and hours > 0:
+                by_band.setdefault(int(band), []).append((math.log(gap), math.log(hours)))
+        sxx = sxy = 0.0
+        n = 0
+        for points in by_band.values():
+            if len(points) < 2:
+                continue
+            mx = sum(x for x, _ in points) / len(points)
+            my = sum(y for _, y in points) / len(points)
+            sxx += sum((x - mx) ** 2 for x, _ in points)
+            sxy += sum((x - mx) * (y - my) for x, y in points)
+            n += len(points)
+        if n >= 4 and sxx >= self.MIN_SPREAD:
+            self.exponent = min(max(sxy / sxx, self.EXPONENT_MIN), self.EXPONENT_MAX)
+        else:
+            self.exponent = 1.0
+
+    def record(
+        self, rate: float, outdoor: Optional[float], gap: Optional[float] = None, hours: Optional[float] = None
+    ) -> bool:
+        """Add an episode: ``rate`` as measured, ``gap`` the target - room at its start, ``hours`` its length."""
+        if gap is not None and hours is not None and gap > 0 and hours > 0:
+            self.history.append([float(_band(outdoor)), float(gap), float(hours)])
+            del self.history[: -self.HISTORY]
+            self._fit_exponent()
+            # the rate this episode implies for a warm-up of REF_GAP
+            rate = rate * (self.REF_GAP / gap) ** (1.0 - self.exponent)
+        return super().record(rate, outdoor)
 
     def hours_needed(self, gap: float, outdoor: Optional[float], default: float) -> float:
         if gap <= 0:
             return 0.0
-        return gap / self.rate(outdoor, default)
+        return gap / self.rate(outdoor, default) * (gap / self.REF_GAP) ** (self.exponent - 1.0)
+
+    def as_dict(self) -> dict[str, Any]:
+        data = super().as_dict()
+        data["history"] = [list(h) for h in self.history]
+        return data
+
+    @classmethod
+    def from_dict(cls, data: Any) -> Any:
+        model = super().from_dict(data)
+        if isinstance(data, dict) and isinstance(data.get("history"), list):
+            model.history = [
+                [float(v) for v in h]
+                for h in data["history"]
+                if isinstance(h, list) and len(h) == 3 and all(isinstance(v, (int, float)) for v in h)
+            ][-cls.HISTORY:]
+            model._fit_exponent()
+        return model
 
 
 @dataclass
@@ -367,6 +437,9 @@ class WarmUpTracker:
     target: float = 0.0
     outdoor_sum: float = 0.0
     outdoor_n: int = 0
+    # the last completed episode: target - room at its start, and its length
+    last_gap: Optional[float] = None
+    last_hours: Optional[float] = None
 
     def update(
         self, now: float, room: Optional[float], target: Optional[float], outdoor: Optional[float], heating: bool
@@ -400,6 +473,7 @@ class WarmUpTracker:
                 return None
             rate = (room - self.start_room) / hours
             mean_out = self.outdoor_sum / self.outdoor_n if self.outdoor_n else outdoor
+            self.last_gap, self.last_hours = self.target - self.start_room, hours
             return rate, mean_out
         return None
 

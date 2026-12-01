@@ -57,7 +57,7 @@ Each feature has its own on/off switch, and every value can be changed.
 | Feature | What it does | Can be disabled |
 |---|---|---|
 | Schedule | Comfort inside the periods of a Home Assistant **Schedule** helper, eco outside | ✓ |
-| Optimum start (pre-heat) | Starts before the comfort period so the room is warm on time. The lead time comes from the heat-up rate the house really achieves, learned per outdoor-temperature band | ✓ |
+| Optimum start (pre-heat) | Starts before the comfort period so the room is warm on time. The lead time comes from the heat-up rate the house really achieves, learned per outdoor-temperature band, and from how much longer a deep set-back takes than a shallow one | ✓ |
 | Temporary override | In auto mode with a schedule, a manual temperature or preset lasts until the next schedule change, or a set number of hours. It wins over *away* when set while away | ✓ |
 | Presence | Away temperature after a delay when nobody is home. Optional in manual mode | ✓ |
 | Arrival pre-heat (geofencing) | Heats again when someone is **heading home** and the estimated arrival time is shorter than the time the house needs to warm up. A person stopped or moving slowly near home does not trigger it | ✓ |

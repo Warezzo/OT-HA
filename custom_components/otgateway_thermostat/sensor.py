@@ -245,7 +245,7 @@ class OTGSensor(OTGThermostatEntity, SensorEntity):
             "state", "confidence", "learned_hours", "outdoor_min", "outdoor_max", "last_learned",
             "curve_gain", "curve_offset", "integral", "curve_at_20", "low_load_raise", "low_load_threshold",
             "low_load_run_overshoot",
-            "heat_up_rate_below_5", "heat_up_rate_5_12", "heat_up_rate_above_12", "heat_up_episodes",
+            "heat_up_rate_below_5", "heat_up_rate_5_12", "heat_up_rate_above_12", "heat_up_episodes", "heat_up_gap_exponent",
             "heat_up_rejected", "cooling_rate_now",
         }
     )

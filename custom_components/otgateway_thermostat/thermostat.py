@@ -544,6 +544,7 @@ class SmartThermostat:
             "heat_up_rate_below_5": None if rates[0] is None else round(rates[0], 2),
             "heat_up_rate_5_12": None if rates[1] is None else round(rates[1], 2),
             "heat_up_rate_above_12": None if rates[2] is None else round(rates[2], 2),
+            "heat_up_gap_exponent": round(self.heat_model.exponent, 2),
             "heat_up_episodes": self.heat_model.episodes,
             "heat_up_rejected": self.heat_model.rejected,
         }
@@ -640,7 +641,7 @@ class SmartThermostat:
         )
         if episode is not None:
             rate, outdoor = episode
-            accepted = self.heat_model.record(rate, outdoor)
+            accepted = self.heat_model.record(rate, outdoor, self._warm_up.last_gap, self._warm_up.last_hours)
             _LOGGER.debug(
                 "Heat-up episode: %.2f °C/h at %s °C outdoor (%s)", rate, outdoor, "used" if accepted else "outlier"
             )
