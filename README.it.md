@@ -79,9 +79,10 @@ Dal pulsante **Configura** trovi cinque sezioni:
    - le ore apprese e le temperature esterne viste;
    - pendenza, offset e correzione residua;
    - la mandata che la curva dà da −5 a 15 °C esterni;
-   - le velocità di riscaldamento apprese.
+   - le velocità di riscaldamento apprese;
+   - la costante di tempo della casa (raffreddamento), per fascia esterna.
 
-   Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva, la velocità di riscaldamento e l'adattamento alla caldaia (soglia, mandata minima e sovratemperatura di bassa potenza, ad esempio dopo aver sostituito la caldaia).
+   Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva, le velocità di riscaldamento e raffreddamento e l'adattamento alla caldaia (soglia, mandata minima e sovratemperatura di bassa potenza, ad esempio dopo aver sostituito la caldaia).
 1. **Caldaia e regolazione:**
    - mandata minima (0 = letta dalla caldaia) e massima;
    - cicli a basso carico, con periodo, accensione minima e pausa minima;
@@ -103,12 +104,13 @@ Le descrizioni complete con tutti i valori predefiniti sono nel [README in ingle
 
 - **Curva climatica.** Impara quando la stanza è stabile vicino al target (entro 0,3 °C da almeno 1 ora), oppure da finestre di 2 ore in cui la stanza oscilla attorno al target (in media entro 0,3 °C, senza derivare, con poca bassa potenza). Mai nelle 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. Nella simulazione a circuito chiuso (sette profili di casa e caldaia, vedi `tests/simulation.py`) un punto di progetto sbagliato di 10 °C viene corretto entro 3 °C in 12 giorni con radiatori e caldaia che modula, e con il pavimento radiante. Una curva troppo alta di 10 °C viene corretta, grazie alle finestre di 2 ore, anche con valvole termostatiche, una casa molto leggera (in legno) o una caldaia con potenza minima elevata. Due casi imparano ancora poco: una curva troppo bassa con valvole termostatiche (l'offset viene appreso, la pendenza resta sbagliata di circa 4 °C a 3 °C) e una caldaia con potenza minima sopra il carico, dove la bassa potenza nasconde l'errore della curva: in questi casi conviene impostare con cura il punto di progetto.
 - **Velocità di riscaldamento** (usata da preriscaldamento e arrivo). Si aggiorna a ogni riscaldamento di almeno 1 °C, per fascia di temperatura esterna. Si stabilizza dopo **3–5 riscaldamenti**.
+- **Costante di tempo della casa** (solo osservazione). Si misura nelle notti e nelle assenze a riscaldamento spento: da 1 ora dopo l'ultimo riscaldamento (4 ore col pavimento radiante), col sole tramontato, con la stanza almeno 5 °C sopra l'esterno, per almeno 2 ore. Un valore per notte. Per ora non regola nulla: dice quanto velocemente si raffredda la casa, in vista di uno spegnimento anticipato.
 - **Mandata minima stabile.** Si regola in pochi cicli.
 
 Il sensore **Apprendimento curva** mostra lo stato attuale e ha tutto il riepilogo negli attributi. **Affidabilità curva appresa** riassume in percentuale: 50 % ore apprese, 30 % ampiezza delle temperature esterne viste, 20 % correzione residua.
 
 **Dove sono i dati**
-- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale, velocità di riscaldamento e da quando la casa è vuota. Viene scritto al massimo ogni 10 minuti, allo spegnimento e subito prima di ogni backup di Home Assistant, così il backup contiene sempre i valori più recenti.
+- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale, velocità di riscaldamento, costante di tempo della casa e da quando la casa è vuota. Viene scritto al massimo ogni 10 minuti, allo spegnimento e subito prima di ogni backup di Home Assistant, così il backup contiene sempre i valori più recenti.
 - **Stato del termostato:** modalità, target manuale ed eventuale modifica temporanea vengono ripristinati dallo stato dell'entità climate.
 - **Impostazioni:** nella voce di configurazione dell'integrazione.
 - **Rimozione:** rimuovendo l'integrazione vengono cancellati anche i dati appresi.
@@ -127,7 +129,7 @@ Priorità del target, dalla più alta alla più bassa:
 6. preriscaldamento;
 7. manuale.
 
-Il preset **none** in modalità auto annulla la modifica temporanea. Una presenza sconosciuta conta come "in casa", così non ti ritrovi la casa fredda per errore.
+Il preset **none** in modalità auto annulla la modifica temporanea. Una presenza sconosciuta conta come "in casa", anche se gli altri sono fuori, così non ti ritrovi la casa fredda per errore.
 
 ## Automazioni esistenti
 

@@ -201,3 +201,24 @@ def test_burner_limited_with_a_low_boiler_minimum():
     res = sim.run("controller", 5.0, days=4, profile=replace(p, boiler=replace(p.boiler, min_flow=20.0)))
     assert res["room_min"] >= TARGET - 0.5
     assert res["ch_starts_per_hour"] <= 1.5
+
+
+# ------------------------------------------------------------ free cooling
+@pytest.mark.parametrize("name", PROFILES)
+def test_house_time_constant_is_learned_from_night_setbacks(name):
+    """Observation only: the nights in eco teach how fast the house cools with the heating off.
+
+    The sensor (0.1 °C steps, late reports) must give the same time constant as
+    the true air temperature, and the model learned on earlier nights must
+    predict the next night's cooling rate.  The first two nights are skipped:
+    the simulated walls start at the room temperature and settle over a day or two.
+    """
+    res = sim.run("controller", 8.0, days=8, profile=name, setback=True, cooling=True)
+    episodes = res["cooling_episodes"]
+    assert len(episodes) >= 2
+    k, k_true = res["cooling_k"], res["cooling_k_true_air"]
+    assert 1 / k == pytest.approx(1 / k_true, rel=0.1)
+    assert 3.0 < 1 / k < 300.0
+    for ep in episodes[2:]:
+        assert ep["used"]
+        assert ep["predicted_rate"] == pytest.approx(ep["rate"], rel=0.25)

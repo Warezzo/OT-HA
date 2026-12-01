@@ -94,6 +94,8 @@ from .controller import (
 )
 from .hub import OTGatewayHub
 from .planner import (
+    CoolingModel,
+    CoolingTracker,
     Decision,
     HeatUpModel,
     Override,
@@ -214,6 +216,10 @@ class SmartThermostat:
         # planner state
         self.heat_model = HeatUpModel()
         self._warm_up = WarmUpTracker()
+        # free cooling: the floor keeps heating the house for hours after the burner stops
+        underfloor = entry_value(entry, CONF_EMITTER) == EMITTER_UNDERFLOOR
+        self.cooling_model = CoolingModel()
+        self._cooling = CoolingTracker(settle_s=(4 if underfloor else 1) * 3600.0)
         self._persons: dict[str, PersonTracker] = {e: PersonTracker() for e in self.person_entities}
         self._empty_since: Optional[datetime] = None
         # "house empty since" from before a restart, used once presence is known again
@@ -277,6 +283,7 @@ class SmartThermostat:
                 limit = self.cfg.integral_limit
                 self.controller.state.integral = max(-limit, min(limit, float(integral)))
             self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
+            self.cooling_model = CoolingModel.from_dict(stored.get("cooling"))
             if isinstance(stored.get("boiler_min_flow"), (int, float)):
                 self._boiler_min_seen = float(stored["boiler_min_flow"])
             if isinstance(stored.get("empty_since"), str) and self._persons:
@@ -502,6 +509,7 @@ class SmartThermostat:
             self.controller.reset_boiler_adaptation()
         if heat_up:
             self.heat_model = HeatUpModel()
+            self.cooling_model = CoolingModel()
         await self._async_save(force=True)
         await self.async_step()
 
@@ -624,9 +632,32 @@ class SmartThermostat:
             _LOGGER.debug(
                 "Heat-up episode: %.2f °C/h at %s °C outdoor (%s)", rate, outdoor, "used" if accepted else "outlier"
             )
+        # free cooling: heat reaches the rooms while heating is enabled (the pump
+        # runs) or the burner is on outside hot water
+        heating = self.output.heating_enabled or bool(self.hub.flame and not self.hub.dhw_active)
+        cooled = self._cooling.update(now_mono, self.room_temp, self.outdoor_temp, heating, self._daylight())
+        if cooled is not None:
+            k, outdoor, details = cooled
+            accepted = self.cooling_model.record(k, outdoor)
+            k_used = min(max(k, CoolingModel.RATE_MIN), CoolingModel.RATE_MAX)
+            self.cooling_model.last = {
+                **details,
+                "time_constant": round(1.0 / k_used, 1),
+                "outdoor": round(outdoor, 1),
+                "used": accepted,
+                "at": dt_util.utcnow().isoformat(),
+            }
+            _LOGGER.debug("Cooling episode: %s (%s)", details, "used" if accepted else "outlier")
         await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint)
         await self._async_save()
         self._notify()
+
+    def _daylight(self) -> Optional[bool]:
+        """Sun above the horizon (sun.sun), None when unknown."""
+        sun = self.hass.states.get("sun.sun")
+        if sun is None or sun.state not in ("above_horizon", "below_horizon"):
+            return None
+        return sun.state == "above_horizon"
 
     def _snapshot(self) -> dict[str, Any]:
         empty_since = self._empty_since or self._restored_empty_since
@@ -634,6 +665,7 @@ class SmartThermostat:
             "params": asdict(self.controller.params),
             "integral": round(self.controller.state.integral, 1),
             "heat_up": self.heat_model.as_dict(),
+            "cooling": self.cooling_model.as_dict(),
             "boiler_min_flow": self._boiler_min_seen,
             "empty_since": empty_since.isoformat() if empty_since else None,
         }
@@ -666,6 +698,33 @@ class SmartThermostat:
         return round(self.heat_model.rate(self.outdoor_temp, self.plan_cfg.default_heat_rate), 2)
 
     @property
+    def house_time_constant(self) -> Optional[float]:
+        tau = self.cooling_model.time_constant(self.outdoor_temp)
+        return None if tau is None else round(tau, 1)
+
+    def cooling_report(self) -> dict[str, Any]:
+        """What the free-cooling model has learned, for the sensor."""
+        m = self.cooling_model
+        rate = (
+            m.cooling_rate(self.room_temp, self.outdoor_temp)
+            if self.room_temp is not None and self.outdoor_temp is not None
+            else None
+        )
+
+        def tau(k: Optional[float]) -> Optional[float]:
+            return None if k is None else round(1.0 / k, 1)
+
+        return {
+            "cooling_rate_now": None if rate is None else round(rate, 2),
+            "time_constant_below_5": tau(m.rates[0]),
+            "time_constant_5_12": tau(m.rates[1]),
+            "time_constant_above_12": tau(m.rates[2]),
+            "episodes": m.episodes,
+            "rejected": m.rejected,
+            "last_episode": m.last,
+        }
+
+    @property
     def starts_last_hour(self) -> int:
         now = time.monotonic()
         return sum(1 for t in self._flame_starts if now - t <= 3600)
@@ -695,6 +754,7 @@ class SmartThermostat:
             "planner_config": asdict(self.plan_cfg),
             "params": asdict(self.controller.params),
             "heat_up_model": self.heat_model.as_dict(),
+            "cooling_model": self.cooling_model.as_dict(),
             "controller_state": {
                 k: v for k, v in asdict(self.controller.state).items() if not isinstance(v, deque)
             },

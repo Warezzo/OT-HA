@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import math
 import pathlib
 import sys
 from datetime import UTC, datetime, timedelta
@@ -346,3 +347,118 @@ def test_heat_up_store_without_band_counts():
     few = p.HeatUpModel.from_dict({"rates": [None, 1.0, None], "episodes": 1})
     assert few.counts == [0, 1, 0]
     assert few.record(3.0, 8.0)
+
+
+# ------------------------------------------------------------ presence fixes
+def test_one_person_away_and_one_unknown_counts_as_home():
+    """A phone offline must not send the house to the away temperature (no delay either)."""
+    c = cfg(presence_enabled=True)
+    a, b = p.PersonTracker(), p.PersonTracker()
+    a.update(0, False, 12.0)
+    b.update(0, None, None)
+    snap = p.presence_snapshot({"a": a, "b": b}, None, c)
+    assert snap.anyone_home is None
+    assert resolve(c, schedule=p.ScheduleState(on=True), presence=snap).reason == p.TargetReason.SCHEDULE_COMFORT
+    b.update(0, False, None)  # both known to be away: empty
+    assert p.presence_snapshot({"a": a, "b": b}, NOW, c).anyone_home is False
+
+
+# ------------------------------------------------------------ free cooling
+def _cool(tr, start_s, hours, room0=20.0, out=5.0, tau=40.0, daylight=None, step=30.0):
+    """Feed an exponential free cooling (sensor in 0.1 °C steps); return the completed episodes."""
+    done = []
+    n = int(hours * 3600 / step)
+    for i in range(n + 1):
+        t = i * step
+        room = out + (room0 - out) * math.exp(-t / 3600.0 / tau)
+        ep = tr.update(start_s + t, round(room, 1), out, False, daylight)
+        if ep is not None:
+            done.append(ep)
+    return done
+
+
+def test_cooling_tracker_measures_the_time_constant():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)  # heating until t = 0
+    episodes = _cool(tr, 30.0, 7.0, tau=40.0)
+    ep = tr.update(30.0 + 7 * 3600 + 30, 19.0, 5.0, True)  # heating again: the episode ends
+    assert not episodes and ep is not None
+    k, outdoor, details = ep
+    assert 1.0 / k == pytest.approx(40.0, rel=0.08)
+    assert outdoor == 5.0 and details["hours"] == pytest.approx(6.0, abs=0.05)  # 1 h settle
+
+
+def test_cooling_tracker_waits_for_the_emitters_and_needs_two_hours():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    _cool(tr, 30.0, 0.9)
+    assert tr.start_time is None  # still settling: the radiators give off heat
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    _cool(tr, 30.0, 2.5)  # 1.5 h of episode
+    assert tr.update(3 * 3600.0, 19.5, 5.0, True) is None  # too short
+
+
+def test_cooling_tracker_ignores_daylight_and_small_differences():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    assert not _cool(tr, 30.0, 6.0, daylight=True) and tr.start_time is None
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 17.0, True)
+    assert not _cool(tr, 30.0, 6.0, out=17.0) and tr.start_time is None  # 3 K above outdoor: no signal
+
+
+def test_cooling_tracker_ends_at_sunrise_and_after_a_gap():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    _cool(tr, 30.0, 5.0)
+    ep = tr.update(5 * 3600.0 + 60, 18.5, 5.0, False, daylight=True)
+    assert ep is not None and ep[2]["hours"] == pytest.approx(4.0, abs=0.05)
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    _cool(tr, 30.0, 4.0)
+    ep = tr.update(4 * 3600.0 + 1800, 18.8, 5.0, False)  # 30 min without readings
+    assert ep is not None and tr.start_time is not None  # a new episode starts from this reading
+
+
+def test_cooling_tracker_splits_long_episodes():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    episodes = _cool(tr, 30.0, 18.0)
+    assert len(episodes) == 2 and all(e[2]["hours"] == pytest.approx(8.0, abs=0.05) for e in episodes)
+
+
+def test_room_that_does_not_cool_gives_the_longest_time_constant():
+    tr = p.CoolingTracker()
+    tr.update(0.0, 20.0, 5.0, True)
+    _cool(tr, 30.0, 5.0, tau=1e9)
+    k, outdoor, _ = tr.update(5 * 3600.0 + 60, 20.0, 5.0, True)
+    assert k == 0.0
+    m = p.CoolingModel()
+    m.record(k, outdoor)
+    assert m.time_constant(outdoor) == pytest.approx(300.0)
+
+
+def test_cooling_model_predicts_and_survives_a_restart():
+    m = p.CoolingModel()
+    assert m.time_constant(5.0) is None and m.cooling_rate(20.0, 5.0) is None and m.predict(20.0, 5.0, 3) is None
+    m.record(1 / 40.0, 3.0)
+    m.last = {"hours": 6.0, "time_constant": 40.0}
+    assert m.time_constant(3.0) == pytest.approx(40.0)
+    assert m.time_constant(15.0) == pytest.approx(40.0)  # unknown band -> mean of known
+    assert m.cooling_rate(20.0, 0.0) == pytest.approx(0.5)
+    assert m.predict(20.0, 0.0, 4.0) == pytest.approx(20.0 * math.exp(-0.1))
+    m2 = p.CoolingModel.from_dict(m.as_dict())
+    assert m2.time_constant(3.0) == pytest.approx(40.0) and m2.last == m.last
+    # an open window (3x faster) is an outlier once the band knows enough
+    for _ in range(2):
+        m.record(1 / 40.0, 3.0)
+    assert not m.record(1 / 12.0, 3.0)
+    assert m.time_constant(3.0) == pytest.approx(40.0)
+
+
+def test_heat_up_model_is_unchanged_by_the_shared_base():
+    m = p.HeatUpModel()
+    m.record(10.0, 2.0)
+    assert m.rate(2.0, 1.0) == p.HeatUpModel.RATE_MAX
+    assert p.HeatUpModel.from_dict(m.as_dict()).__class__ is p.HeatUpModel

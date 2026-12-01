@@ -195,7 +195,7 @@ class OTGThermostatOptionsFlow(OptionsFlow):
         if thermostat is None or not hasattr(thermostat, "learning_report"):
             return dict.fromkeys(
                 ("state", "confidence", "hours", "outdoor", "gain", "offset", "integral", "curve", "rates",
-                 "episodes", "last"),
+                 "episodes", "last", "cooling", "cooling_episodes"),
                 na,
             )
         rep = thermostat.learning_report()
@@ -222,6 +222,15 @@ class OTGThermostatOptionsFlow(OptionsFlow):
                 ("> 12 °C", "heat_up_rate_above_12"),
             )
         )
+        cool = thermostat.cooling_report()
+        cooling = " · ".join(
+            f"{label}: {num(cool[key], ' h', 0)}"
+            for label, key in (
+                ("< 5 °C", "time_constant_below_5"),
+                ("5–12 °C", "time_constant_5_12"),
+                ("> 12 °C", "time_constant_above_12"),
+            )
+        )
         last = na
         if rep["last_learned"]:
             last_dt = dt_util.parse_datetime(rep["last_learned"])
@@ -238,6 +247,8 @@ class OTGThermostatOptionsFlow(OptionsFlow):
             "curve": curve,
             "rates": rates,
             "episodes": str(rep["heat_up_episodes"]),
+            "cooling": cooling,
+            "cooling_episodes": str(cool["episodes"]),
             "last": last,
         }
 
