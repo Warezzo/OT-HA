@@ -43,7 +43,7 @@ Each feature has its own on/off switch, and every value can be changed.
 | Feature | What it does | Can be disabled |
 |---|---|---|
 | Weather-compensated curve | Physical radiator curve `flow = target + offset + gain·(target − outdoor)^(1/n)`, with n = 1.3 for radiators and 1.1 for underfloor | — |
-| Self-tuning curve | Moves the long-term correction into the curve's gain and offset while the room is stable, so the curve learns the house over the season | ✓ |
+| Self-tuning curve | Moves the long-term correction into the curve's gain and offset while the room is stable, or from 2-hour windows when the room cycles around the target, so the curve learns the house over the season | ✓ |
 | Predictive dynamic flow | Room trend in °C/h and predicted room temperature. The flow drops early while the room is already climbing and rises early when it falls | horizon configurable |
 | Smooth warm-up | Up to +20 °C above the curve when the room is far below target, tapering as the predicted gap closes, with no overshoot | max boost = 0 |
 | Overshoot protection | Stops heating at target + 0.4 °C, or when the room is predicted to get there | — |
@@ -139,7 +139,7 @@ The first section shows what has been learned so far:
 - the flow the curve gives at −5…15 °C outdoor;
 - the learned heat-up rates.
 
-From here you can turn self-tuning on or off and reset the curve and the heat-up rate separately.
+From here you can turn self-tuning on or off and reset the curve, the heat-up rate and the boiler adaptation (low-load floor, threshold and run overshoot, for example after replacing the boiler) separately.
 
 ### Boiler and control
 
@@ -191,11 +191,11 @@ Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 1
 
 | What | When it learns | How long |
 |---|---|---|
-| **Heating curve** (slope and offset) | Only while the room is stable near the target: within 0.3 °C, trend below 0.15 °C/h, for at least 1 h, and at least 4 h after a target change. Not during hot water, overshoot or without an outdoor temperature | Mostly learned after **15–30 stable hours** (2–4 days of normal use). Slope and offset are refined over **1–3 weeks** as the outdoor temperature varies, and the curve keeps adapting through the season |
+| **Heating curve** (slope and offset) | While the room is stable near the target (within 0.3 °C, trend below 0.15 °C/h, for at least 1 h), or from 2-hour windows in which the room cycles around the target (mean within 0.3 °C, no drift, little low load). Never in the 4 h after a target change, during hot water or without an outdoor temperature | Mostly learned after **15–30 stable hours** (2–4 days of normal use). Slope and offset are refined over **1–3 weeks** as the outdoor temperature varies, and the curve keeps adapting through the season |
 | **Heat-up rate** (for pre-heat and arrival) | Every warm-up of at least 1 °C that reaches the target, per outdoor band (< 5, 5–12, ≥ 12 °C) | Usable after the first warm-up in a band, settled after **3–5** warm-ups |
 | **Minimum stable flow** (low load) | When the boiler stops by itself during a cycle (+1 °C), or after 6 clean cycles (−1 °C) | A few cycles |
 
-In the closed-loop simulation (seven house and boiler profiles, see `tests/simulation.py`), a design point 10 °C off is corrected to within 3 °C in 12 days with radiators and a boiler that modulates, and with underfloor heating. With thermostatic valves on the radiators, a very light (timber) house, or a curve set too high on a boiler with a high minimum power, the room is rarely stable enough and the curve hardly learns: set the design point carefully in those cases. A real house can be faster or slower.
+In the closed-loop simulation (seven house and boiler profiles, see `tests/simulation.py`), a design point 10 °C off is corrected to within 3 °C in 12 days with radiators and a boiler that modulates, and with underfloor heating. A curve set 10 °C too high is also corrected with thermostatic valves, a very light (timber) house or a boiler with a high minimum power, through the 2-hour windows. Two cases still learn poorly: a curve set too low with thermostatic valves (the offset is learned, the slope stays about 4 °C off at 3 °C), and a boiler whose minimum power is above the load, where low load hides the curve error: set the design point carefully in those cases. A real house can be faster or slower.
 
 The **Curve learning** sensor shows the current state (*learning*, or what it is waiting for) and has the whole report as attributes. **Curve learning confidence** gives a 0–100 % summary:
 - 50 % from learned hours (full at 24 h);

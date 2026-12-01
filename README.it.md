@@ -25,7 +25,7 @@ Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 | Funzione | Cosa fa | Disattivabile |
 |---|---|---|
 | Curva climatica | Curva fisica per radiatori `mandata = target + offset + pendenza·(target − esterna)^(1/n)`, con n = 1,3 per i radiatori e 1,1 per il pavimento | — |
-| Autotaratura della curva | Sposta la correzione di lungo periodo su pendenza e offset quando la stanza è stabile, così la curva impara la casa durante la stagione | ✓ |
+| Autotaratura della curva | Sposta la correzione di lungo periodo su pendenza e offset quando la stanza è stabile, oppure da finestre di 2 ore quando la stanza oscilla attorno al target, così la curva impara la casa durante la stagione | ✓ |
 | Mandata dinamica predittiva | Calcola l'andamento della stanza (°C/h) e la temperatura prevista. La mandata scende in anticipo se la stanza sta già salendo e sale in anticipo se scende | orizzonte configurabile |
 | Riscaldamento rapido | Fino a +20 °C sulla curva quando la stanza è lontana dal target; la spinta cala mentre la differenza prevista si chiude, senza superare il target | spinta = 0 |
 | Protezione dalla sovratemperatura | Ferma il riscaldamento a target + 0,4 °C, oppure quando si prevede di arrivarci | — |
@@ -81,7 +81,7 @@ Dal pulsante **Configura** trovi cinque sezioni:
    - la mandata che la curva dà da −5 a 15 °C esterni;
    - le velocità di riscaldamento apprese.
 
-   Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva e la velocità di riscaldamento.
+   Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva, la velocità di riscaldamento e l'adattamento alla caldaia (soglia, mandata minima e sovratemperatura di bassa potenza, ad esempio dopo aver sostituito la caldaia).
 1. **Caldaia e regolazione:**
    - mandata minima (0 = letta dalla caldaia) e massima;
    - cicli a basso carico, con periodo, accensione minima e pausa minima;
@@ -101,7 +101,7 @@ Le descrizioni complete con tutti i valori predefiniti sono nel [README in ingle
 
 ## Cosa impara, in quanto tempo, dove lo salva
 
-- **Curva climatica.** Impara solo quando la stanza è stabile vicino al target: entro 0,3 °C, da almeno 1 ora e almeno 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. Nella simulazione a circuito chiuso (sette profili di casa e caldaia, vedi `tests/simulation.py`) un punto di progetto sbagliato di 10 °C viene corretto entro 3 °C in 12 giorni con radiatori e caldaia che modula, e con il pavimento radiante. Con valvole termostatiche sui radiatori, una casa molto leggera (in legno) o una curva troppo alta su una caldaia con potenza minima elevata, la stanza è raramente stabile e la curva impara poco: in questi casi conviene impostare con cura il punto di progetto.
+- **Curva climatica.** Impara quando la stanza è stabile vicino al target (entro 0,3 °C da almeno 1 ora), oppure da finestre di 2 ore in cui la stanza oscilla attorno al target (in media entro 0,3 °C, senza derivare, con poca bassa potenza). Mai nelle 4 ore dopo un cambio di target. È in gran parte appresa dopo **15–30 ore stabili** (2–4 giorni di uso normale). Pendenza e offset si affinano in **1–3 settimane** man mano che cambia la temperatura esterna, e la curva continua ad adattarsi durante la stagione. Nella simulazione a circuito chiuso (sette profili di casa e caldaia, vedi `tests/simulation.py`) un punto di progetto sbagliato di 10 °C viene corretto entro 3 °C in 12 giorni con radiatori e caldaia che modula, e con il pavimento radiante. Una curva troppo alta di 10 °C viene corretta, grazie alle finestre di 2 ore, anche con valvole termostatiche, una casa molto leggera (in legno) o una caldaia con potenza minima elevata. Due casi imparano ancora poco: una curva troppo bassa con valvole termostatiche (l'offset viene appreso, la pendenza resta sbagliata di circa 4 °C a 3 °C) e una caldaia con potenza minima sopra il carico, dove la bassa potenza nasconde l'errore della curva: in questi casi conviene impostare con cura il punto di progetto.
 - **Velocità di riscaldamento** (usata da preriscaldamento e arrivo). Si aggiorna a ogni riscaldamento di almeno 1 °C, per fascia di temperatura esterna. Si stabilizza dopo **3–5 riscaldamenti**.
 - **Mandata minima stabile.** Si regola in pochi cicli.
 

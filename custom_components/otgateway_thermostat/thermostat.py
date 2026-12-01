@@ -495,9 +495,11 @@ class SmartThermostat:
                 self.override = None  # back to the schedule
         await self.async_step()
 
-    async def async_reset_learning(self, curve: bool = True, heat_up: bool = True) -> None:
+    async def async_reset_learning(self, curve: bool = True, heat_up: bool = True, boiler: bool = False) -> None:
         if curve:
             self.controller.reset_learning()
+        if boiler:
+            self.controller.reset_boiler_adaptation()
         if heat_up:
             self.heat_model = HeatUpModel()
         await self._async_save(force=True)

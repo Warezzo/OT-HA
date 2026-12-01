@@ -121,6 +121,15 @@ offset += μ · I / (1 + x²)
 I      -= Δgain · x + Δoffset        (output stays continuous)
 ```
 
+**Averaged windows.** A room that cycles around the target (the curve set too high, so overshoot blocks alternate with heating; a light house; thermostatic valves) never passes that gate, although in the simulation the integral there converges to the curve error within about 1 °C. So the controller also collects windows of 2 h (`learning_window_min`), starting 4 h after a target change, paused during hot water and dropped when the outdoor temperature swings. At the end of a window it takes the same step with the window's mean I, x and outdoor, for the time of the window not already learned step by step (no double counting), if:
+- the mean error is within 0.3 °C and the room moved less than 0.3 °C from start to end;
+- low load ran for at most 25 % of the window (`learning_max_low_load_share`): the low-load duty law absorbs part of the curve error into I, so I is biased there;
+- the boiler was never burner-limited in the window (runs start when the room asks, the curve error cannot be seen).
+
+A cheaper signal, the equivalent flow from the measured or commanded flow, was tried and rejected: it misses the heat the water gives off after the burner stops and was 3–14 °C low in the simulation.
+
+Sun is a known bias: on a sunny day a window can pass with I pushed down by solar gains. In the simulation with twice the solar gain, the windows move the curve at most 0.6 °C lower than the step path alone (radiators at 3 °C: −2.2 → −2.8 °C), while correcting curves set 10 °C too high that the step path never touched.
+
 ### Learning state and confidence
 
 Every step sets a learning state:
@@ -133,7 +142,7 @@ The parameters also record the learned seconds, the outdoor min/max seen while l
 confidence = 100 · (0.5 · min(learned_h / 24, 1) + 0.3 · min(outdoor_span / 8, 1) + 0.2 · (1 − min(|I| / 2, 1)))
 ```
 
-Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season.
+Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season. A 2-hour window moves about 40 % of its mean integral, the same rate.
 
 ### Modulating or low load
 
