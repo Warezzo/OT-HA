@@ -326,6 +326,33 @@ async def test_learning_status_page_and_resets(hass: HomeAssistant, mqtt_mock) -
     assert t.heat_model.episodes == 1  # heat-up model kept
 
 
+async def test_reset_boiler_adaptation_is_an_action_not_an_option(hass: HomeAssistant, mqtt_mock) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    t = entry.runtime_data
+    t.controller.params.low_load_threshold = 9.0
+    t.controller.params.gain = 7.0
+    await t._async_save(force=True)
+
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "learning"})
+    result = await hass.config_entries.options.async_configure(
+        result["flow_id"], {"learning_enabled": True, "reset_boiler": True}
+    )
+    assert result["type"] is FlowResultType.CREATE_ENTRY
+    assert "reset_boiler" not in result["data"]
+    await hass.async_block_till_done()
+    t = hass.config_entries.async_get_entry(entry.entry_id).runtime_data
+    assert t.controller.params.low_load_threshold == 0.0
+    assert t.controller.params.gain == 7.0  # the curve is kept
+
+    # learned again, then a reload: no second reset
+    t.controller.params.low_load_threshold = 4.0
+    await t._async_save(force=True)
+    assert await hass.config_entries.async_reload(entry.entry_id)
+    await hass.async_block_till_done()
+    assert hass.config_entries.async_get_entry(entry.entry_id).runtime_data.controller.params.low_load_threshold == 4.0
+
+
 async def test_remove_entry_deletes_learned_data(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
     entry = await _setup(hass, mqtt_mock)
     await entry.runtime_data.async_step()

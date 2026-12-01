@@ -121,11 +121,8 @@ def test_controller_beats_fixed_flow(name):
 
 # ------------------------------------------------------------------------ learning
 _LEARNING_LIMITS = {
-    ("old_house_big_boiler", +10): "curve too high: overshoot blocks and low-load phases never leave the room "
-                                   "stable for an hour, so the curve never learns",
-    ("renovated_trv", +10): "thermostatic valves hold the room above target: never stable, no learning",
-    ("renovated_trv", -10): "thermostatic valves hide the curve error: no learning",
-    ("light_house", +10): "fast air node: heating/overshoot limit cycle, the room is never stable, no learning",
+    ("renovated_trv", -10): "thermostatic valves and low-load duty hide the curve error: the offset is learned "
+                            "but the slope stays flat (-4 K at 3 °C)",
     ("flat_high_min_power", -10): "burner-limited low load: runs start when the room asks, so the room is never "
                                   "stable and the curve error cannot be seen from it",
     ("flat_high_min_power", +10): "burner-limited low load: runs start when the room asks, so the room is never "
@@ -156,7 +153,9 @@ def test_hot_water_does_not_raise_the_floor(outdoor):
     """Same house and boiler, with and without hot water draws: low load learns the same thing."""
     plain = sim.run("controller", outdoor, days=6, profile=no_sun("radiators"))
     combi = sim.run("controller", outdoor, days=6, profile=no_sun("combi_hot_water"))
-    assert combi["low_load_raise"] <= plain["low_load_raise"]
+    # the classic floor dithers by one adaptation step around its equilibrium
+    # (cycles push it up, clean phases down); the bug was 0 against 5-6
+    assert combi["low_load_raise"] <= plain["low_load_raise"] + 1.0
     assert combi["low_load_threshold"] <= plain["low_load_threshold"]
 
 

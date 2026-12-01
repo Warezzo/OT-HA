@@ -23,7 +23,10 @@ Control chain
    may be lower than what the boiler can deliver.
 4. **Self-tuning.** While the room is stable the integral is slowly moved
    into the curve parameters (normalised LMS), so over the season the curve
-   learns the house and the integral stays close to zero.
+   learns the house and the integral stays close to zero.  A room that
+   cycles around the target (overshoot blocks, fast air) is never stable for
+   an hour: there the mean integral of 2-hour windows is used, when the
+   window's mean error and net change are small and low load is rare.
 5. **Cycles.** Above the low-load threshold the boiler modulates on the
    requested flow.  Below it the controller runs long time-proportional
    on/off cycles at the floor; the duty cycle comes from the radiator
@@ -155,6 +158,11 @@ class ControllerConfig:
     learning_max_trend: float = 0.15  # °C/h, room considered stable below this
     learning_settle_min: float = 60.0  # stable minutes before learning
     learning_after_target_change_min: float = 240.0  # walls are still charging/discharging
+    # averaged learning: a room that cycles around the target (overshoot blocks,
+    # fast air) is never stable for an hour, but over a window its mean error and
+    # net change are small and the integral holds the curve error
+    learning_window_min: float = 120.0
+    learning_max_low_load_share: float = 0.25  # low-load duty hides the curve error
 
     # Writes towards the gateway (each accepted change is a flash write)
     setpoint_min_interval_s: float = 300.0
@@ -344,6 +352,18 @@ class _State:
     modulating_stops: deque = field(default_factory=deque)
     threshold_quiet_s: float = 0.0
 
+    # averaged learning window
+    win_start: Optional[float] = None
+    win_s: float = 0.0
+    win_room: float = 0.0  # room temperature at the start
+    win_err: float = 0.0  # integrals over time of error, integral term, curve x
+    win_i: float = 0.0
+    win_x: float = 0.0
+    win_outdoor: float = 0.0
+    win_low_s: float = 0.0
+    win_learned_s: float = 0.0  # seconds learned by the stable path
+    win_burner_limited: bool = False
+
     # setpoint writes
     sent_setpoint: Optional[float] = None
     sent_setpoint_at: float = -1e9
@@ -374,6 +394,16 @@ class HeatingController:
             low_load_run_overshoot=p.low_load_run_overshoot,
         )
         self.state.integral = 0.0
+
+    def reset_boiler_adaptation(self) -> None:
+        """Forget what low load learned about the boiler (e.g. after replacing it)."""
+        p = self.params
+        p.low_load_raise = p.low_load_threshold = p.low_load_run_overshoot = 0.0
+        st = self.state
+        st.modulating_stops.clear()
+        st.cycles.clear()
+        st.clean_phases = 0
+        st.threshold_quiet_s = 0.0
 
     def _limits(self, inp: ControlInput) -> tuple[float, float]:
         # the boiler minimum, when known, replaces the configured one (which is
@@ -447,6 +477,12 @@ class HeatingController:
             st.stable_since = None
             st.filtered = None
             st.last_target = inp.target
+            # the room peak and length of a cycle started under another target
+            # say nothing about the run flow: drop them
+            st.cycle_started_at = None
+            st.cycle_peak = None
+            st.burn_cycle = False
+            st.cycles.clear()
 
         if inp.outdoor_temp is not None:
             st.last_outdoor = inp.outdoor_temp
@@ -936,29 +972,45 @@ class HeatingController:
 
     # ------------------------------------------------------------ self-tuning
     def _learn(self, inp: ControlInput, outdoor: float, error: float, now: float, dt: float) -> None:
-        """Move the integral into the curve parameters while the room is stable."""
+        """Move the integral into the curve parameters while the room is stable.
+
+        Two paths: step by step while the room is stable (an hour within
+        ``learning_max_error`` and ``learning_max_trend``), and over a window of
+        ``learning_window_min`` when the room cycles around the target but its
+        mean error and net change are small.
+        """
         cfg = self.cfg
         st = self.state
         if not cfg.learning_enabled:
             st.learning = LearningState.DISABLED
+            st.win_start = None
             return
         if inp.outdoor_temp is None:
             st.learning = LearningState.NO_OUTDOOR
+            st.win_start = None
             return
         if inp.dhw_active:
+            # the window pauses during hot water
             st.learning = LearningState.HOT_WATER
             return
         if st.outdoor_att is not None and abs(inp.outdoor_temp - st.outdoor_att) > cfg.learning_max_outdoor_swing:
             st.stable_since = None
+            st.win_start = None
             st.learning = LearningState.OUTDOOR_CHANGING
             return
         if dt <= 0:
             return
+        x = curve_x(inp.target, outdoor, cfg.emitter_exponent)
+        after_change = now - st.target_changed_at < cfg.learning_after_target_change_min * 60
+        if after_change:
+            st.win_start = None
+        else:
+            self._window_add(inp, x, outdoor, error, now, dt)
         if st.blocked or abs(error) > cfg.learning_max_error or abs(st.trend) > cfg.learning_max_trend:
             st.stable_since = None
             st.learning = LearningState.ROOM_NOT_STABLE
             return
-        if now - st.target_changed_at < cfg.learning_after_target_change_min * 60:
+        if after_change:
             st.learning = LearningState.AFTER_TARGET_CHANGE
             return
         if st.stable_since is None:
@@ -967,23 +1019,62 @@ class HeatingController:
             st.learning = LearningState.SETTLING
             return
         st.learning = LearningState.LEARNING
+        st.win_learned_s += dt
+        self._learn_step(st.integral, x, outdoor, dt)
 
-        x = curve_x(inp.target, outdoor, cfg.emitter_exponent)
+    def _learn_step(self, integral: float, x: float, outdoor: float, seconds: float) -> None:
+        """Normalised LMS on the model needed_excess = gain * x + offset."""
+        st = self.state
         norm = 1.0 + x * x
-        # normalised LMS on model: needed_excess = gain * x + offset
-        step = cfg.learning_rate * (dt / 30.0)
+        step = self.cfg.learning_rate * (seconds / 30.0)
         old_gain, old_offset = self.params.gain, self.params.offset
-        self.params.gain += step * st.integral * x / norm
-        self.params.offset += step * st.integral / norm
+        self.params.gain += step * integral * x / norm
+        self.params.offset += step * integral / norm
         self.params.clamp()
         moved = (self.params.gain - old_gain) * x + (self.params.offset - old_offset)
         st.integral -= moved  # keep the output continuous
         p = self.params
         p.samples += 1
-        p.learned_seconds += dt
+        p.learned_seconds += seconds
         p.outdoor_min = outdoor if p.outdoor_min is None else min(p.outdoor_min, outdoor)
         p.outdoor_max = outdoor if p.outdoor_max is None else max(p.outdoor_max, outdoor)
         p.last_learned = time.time()
+
+    def _window_add(self, inp: ControlInput, x: float, outdoor: float, error: float, now: float, dt: float) -> None:
+        """Averaged learning: collect a window, then learn from its mean integral."""
+        cfg = self.cfg
+        st = self.state
+        if st.win_start is None:
+            st.win_start = now
+            st.win_s = st.win_err = st.win_i = st.win_x = st.win_outdoor = 0.0
+            st.win_low_s = st.win_learned_s = 0.0
+            st.win_room = inp.room_temp if inp.room_temp is not None else inp.target
+            st.win_burner_limited = False
+        st.win_s += dt
+        st.win_err += error * dt
+        st.win_i += st.integral * dt
+        st.win_x += x * dt
+        st.win_outdoor += outdoor * dt
+        if st.low_load:
+            st.win_low_s += dt
+        if cfg.low_load_enabled and self.params.low_load_threshold > 0:
+            st.win_burner_limited = True
+        window = cfg.learning_window_min * 60
+        if st.win_s < window:
+            return
+        n = st.win_s
+        st.win_start = None
+        rest = n - st.win_learned_s  # not already learned step by step
+        net = (inp.target - error) - st.win_room
+        if (
+            rest < n / 4
+            or st.win_burner_limited
+            or st.win_low_s > cfg.learning_max_low_load_share * n
+            or abs(st.win_err / n) > cfg.learning_max_error
+            or abs(net) > cfg.learning_max_trend * n / 3600.0
+        ):
+            return
+        self._learn_step(st.win_i / n, st.win_x / n, st.win_outdoor / n, rest)
 
     # ------------------------------------------------------------ reporting
     def confidence(self) -> float:

@@ -707,3 +707,106 @@ def test_burner_limited_max_off_waits_while_the_room_is_warm():
         t += 30
         out = ctrl.step(inp(t, room=20.2, outdoor=8.0, flame=False))
         assert not out.heating_enabled
+
+
+# ------------------------------------------------------------- averaged learning
+def _cycling_room(ctrl, hours, t=0.0, mean=20.05, amp=0.25, outdoor=0.0, drift=0.0, period_s=2400, **kw):
+    """Room going up and down around ``mean``: never stable for the step-by-step gate."""
+    out = None
+    start = t
+    for _ in range(int(hours * 3600 / 30)):
+        tri = 4 * abs((t % period_s) / period_s - 0.5) - 1
+        room = mean + amp * tri + drift * (t - start) / 3600
+        out = ctrl.step(inp(t, room=round(room, 2), outdoor=outdoor, **kw))
+        t += 30
+    return out, t
+
+
+def _curve(ctrl, outdoor=0.0):
+    return c.curve_flow(20.0, outdoor, ctrl.params, ctrl.cfg.emitter_exponent)
+
+
+def test_averaged_learning_moves_the_integral_into_the_curve():
+    ctrl = make(learning_after_target_change_min=0, low_load_enabled=False)
+    ctrl.state.integral = -6.0
+    before = _curve(ctrl)
+    _, t = _cycling_room(ctrl, 1.9)
+    assert ctrl.params.learned_seconds == 0  # never stable step by step
+    _, t = _cycling_room(ctrl, 0.2, t)
+    assert ctrl.params.learned_seconds == pytest.approx(7200, abs=60)
+    moved = before - _curve(ctrl)
+    assert 1.5 < moved < 4.0
+    # the output stays continuous: what left the integral went into the curve
+    assert ctrl.state.integral == pytest.approx(-6.0 + moved, abs=0.5)
+
+
+@pytest.mark.parametrize(
+    ("kw", "reason"),
+    [
+        ({"mean": 19.6, "amp": 0.15}, "mean error above 0.3"),
+        ({"mean": 19.9, "drift": 0.2}, "room drifting 0.4 °C in 2 h"),
+        ({"outdoor": 16.0, "low_load": True}, "mostly low load"),
+        ({"burner_limited": True}, "burner-limited"),
+        ({"after_change": True}, "within 4 h of a target change"),
+    ],
+)
+def test_averaged_learning_gates(kw, reason):
+    kw = dict(kw)
+    ctrl = make(
+        learning_after_target_change_min=240 if kw.pop("after_change", False) else 0,
+        low_load_enabled=kw.pop("low_load", False) or kw.get("burner_limited", False),
+    )
+    if kw.pop("burner_limited", False):
+        ctrl.params.low_load_threshold = 3.0
+    ctrl.state.integral = -6.0
+    _cycling_room(ctrl, 3.9, **kw)
+    assert ctrl.params.learned_seconds == 0, reason
+
+
+def test_averaged_learning_pauses_during_hot_water():
+    ctrl = make(learning_after_target_change_min=0, low_load_enabled=False)
+    ctrl.state.integral = -6.0
+    _, t = _cycling_room(ctrl, 1.0)
+    _, t = _cycling_room(ctrl, 0.5, t, dhw_active=True)
+    _, t = _cycling_room(ctrl, 0.9, t)
+    assert ctrl.params.learned_seconds == 0
+    _, t = _cycling_room(ctrl, 0.2, t)
+    assert ctrl.params.learned_seconds > 0  # the hour before hot water still counts
+
+
+def test_averaged_learning_does_not_count_twice_what_the_stable_path_learned():
+    """One stable hour, then one cycling hour: the window adds only the hour not learned yet."""
+    ctrl = make(learning_after_target_change_min=0, learning_settle_min=0, low_load_enabled=False)
+    ctrl.state.integral = -6.0
+    t = 0.0
+    for _ in range(int(3600 / 30)):
+        ctrl.step(inp(t, room=20.0, outdoor=0.0))
+        t += 30
+    assert ctrl.state.learning == c.LearningState.LEARNING
+    stable = ctrl.params.learned_seconds
+    assert stable > 3000
+    _, t = _cycling_room(ctrl, 1.1, t, mean=20.0, amp=0.2)
+    assert ctrl.params.learned_seconds > stable + 3000  # the window learned its cycling hour
+    assert ctrl.params.learned_seconds <= t
+
+
+# ------------------------------------------------------------- boiler adaptation
+def test_target_change_drops_the_open_cycle():
+    ctrl = make()
+    ctrl.step(inp(0.0, outdoor=0.0))
+    st = ctrl.state
+    st.cycles.extend([(1200.0, 0.1), (1500.0, 0.2)])
+    st.cycle_started_at, st.cycle_peak, st.burn_cycle = 0.0, 20.3, True
+    ctrl.step(inp(30.0, outdoor=0.0, target=20.5))
+    assert st.cycles == [] and st.cycle_started_at is None and st.cycle_peak is None and not st.burn_cycle
+
+
+def test_reset_boiler_adaptation_keeps_the_curve():
+    ctrl = make()
+    p = ctrl.params
+    p.low_load_raise, p.low_load_threshold, p.low_load_run_overshoot, p.gain = 2.0, 9.0, 5.0, 3.3
+    ctrl.state.cycles.append((600.0, 0.1))
+    ctrl.state.modulating_stops.append(0.0)
+    ctrl.reset_boiler_adaptation()
+    assert (p.low_load_raise, p.low_load_threshold, p.low_load_run_overshoot, p.gain) == (0.0, 0.0, 0.0, 3.3)
+    assert not ctrl.state.cycles and not ctrl.state.modulating_stops

@@ -247,14 +247,16 @@ class OTGThermostatOptionsFlow(OptionsFlow):
                 vol.Required(CONF_LEARNING): selector.BooleanSelector(),
                 vol.Optional("reset_curve", default=False): selector.BooleanSelector(),
                 vol.Optional("reset_heat_up", default=False): selector.BooleanSelector(),
+                vol.Optional("reset_boiler", default=False): selector.BooleanSelector(),
             }
         )
         if user_input is not None:
             reset_curve = user_input.pop("reset_curve", False)
             reset_heat_up = user_input.pop("reset_heat_up", False)
+            reset_boiler = user_input.pop("reset_boiler", False)
             thermostat = getattr(self.config_entry, "runtime_data", None)
-            if (reset_curve or reset_heat_up) and thermostat is not None:
-                await thermostat.async_reset_learning(curve=reset_curve, heat_up=reset_heat_up)
+            if (reset_curve or reset_heat_up or reset_boiler) and thermostat is not None:
+                await thermostat.async_reset_learning(curve=reset_curve, heat_up=reset_heat_up, boiler=reset_boiler)
             return self.async_create_entry(data={**self.config_entry.options, **user_input})
         suggested = {CONF_LEARNING: self._current(CONF_LEARNING)}
         return self.async_show_form(
