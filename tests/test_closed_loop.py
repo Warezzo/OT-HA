@@ -110,6 +110,22 @@ def test_night_setback_recovers_without_overshoot(name, outdoor):
     assert res["ch_starts_per_hour"] <= 1.5
 
 
+@pytest.mark.parametrize("name", ["radiators", "combi_hot_water"])
+def test_warm_up_lands_without_relapsing(name):
+    """A fast warm-up must not collapse the boost before the room arrives.
+
+    The boost used to follow the predicted gap, which closes long before the
+    air reaches target while the walls are still cold: the setpoint fell below
+    the water temperature, the boiler stopped, the air fell back and the boost
+    restarted at full - 4-6 burner starts per warm-up and the target reached
+    after 77-89 min instead of ~45.
+    """
+    res = sim.run("controller", 5.0, days=5, profile=no_sun(name), setback=True)
+    assert max(res["recovery_min"]) <= 60
+    assert max(res["morning_overshoot"]) <= 0.3
+    assert sum(res["warmup_starts"]) / len(res["warmup_starts"]) <= 4.0
+
+
 @pytest.mark.parametrize("name", PROFILES)
 def test_controller_beats_fixed_flow(name):
     """Reference: fixed flow (design - 10 °C) with an on/off room thermostat, night set-back."""
