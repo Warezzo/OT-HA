@@ -244,6 +244,7 @@
         "name": "Curve learning",
         "state": {
           "learning": "Learning",
+          "learning_window": "Learning (2-hour windows)",
           "disabled": "Disabled",
           "heating_off": "Heating off",
           "no_room_sensor": "No room sensor",

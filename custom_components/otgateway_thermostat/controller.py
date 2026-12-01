@@ -67,6 +67,7 @@ class LearningState(StrEnum):
     """Why the curve is (or is not) learning right now."""
 
     LEARNING = "learning"
+    LEARNING_WINDOW = "learning_window"  # the last 2-hour window was learned, the next is collecting
     DISABLED = "disabled"
     HEATING_OFF = "heating_off"
     NO_ROOM_SENSOR = "no_room_sensor"
@@ -363,6 +364,7 @@ class _State:
     win_low_s: float = 0.0
     win_learned_s: float = 0.0  # seconds learned by the stable path
     win_burner_limited: bool = False
+    win_learned: bool = False  # the last window was learned
 
     # setpoint writes
     sent_setpoint: Optional[float] = None
@@ -984,10 +986,12 @@ class HeatingController:
         if not cfg.learning_enabled:
             st.learning = LearningState.DISABLED
             st.win_start = None
+            st.win_learned = False
             return
         if inp.outdoor_temp is None:
             st.learning = LearningState.NO_OUTDOOR
             st.win_start = None
+            st.win_learned = False
             return
         if inp.dhw_active:
             # the window pauses during hot water
@@ -996,6 +1000,7 @@ class HeatingController:
         if st.outdoor_att is not None and abs(inp.outdoor_temp - st.outdoor_att) > cfg.learning_max_outdoor_swing:
             st.stable_since = None
             st.win_start = None
+            st.win_learned = False
             st.learning = LearningState.OUTDOOR_CHANGING
             return
         if dt <= 0:
@@ -1004,11 +1009,12 @@ class HeatingController:
         after_change = now - st.target_changed_at < cfg.learning_after_target_change_min * 60
         if after_change:
             st.win_start = None
+            st.win_learned = False
         else:
             self._window_add(inp, x, outdoor, error, now, dt)
         if st.blocked or abs(error) > cfg.learning_max_error or abs(st.trend) > cfg.learning_max_trend:
             st.stable_since = None
-            st.learning = LearningState.ROOM_NOT_STABLE
+            st.learning = LearningState.LEARNING_WINDOW if st.win_learned else LearningState.ROOM_NOT_STABLE
             return
         if after_change:
             st.learning = LearningState.AFTER_TARGET_CHANGE
@@ -1016,7 +1022,7 @@ class HeatingController:
         if st.stable_since is None:
             st.stable_since = now
         if now - st.stable_since < cfg.learning_settle_min * 60:
-            st.learning = LearningState.SETTLING
+            st.learning = LearningState.LEARNING_WINDOW if st.win_learned else LearningState.SETTLING
             return
         st.learning = LearningState.LEARNING
         st.win_learned_s += dt
@@ -1066,15 +1072,15 @@ class HeatingController:
         st.win_start = None
         rest = n - st.win_learned_s  # not already learned step by step
         net = (inp.target - error) - st.win_room
-        if (
+        st.win_learned = not (
             rest < n / 4
             or st.win_burner_limited
             or st.win_low_s > cfg.learning_max_low_load_share * n
             or abs(st.win_err / n) > cfg.learning_max_error
             or abs(net) > cfg.learning_max_trend * n / 3600.0
-        ):
-            return
-        self._learn_step(st.win_i / n, st.win_x / n, st.win_outdoor / n, rest)
+        )
+        if st.win_learned:
+            self._learn_step(st.win_i / n, st.win_x / n, st.win_outdoor / n, rest)
 
     # ------------------------------------------------------------ reporting
     def confidence(self) -> float:

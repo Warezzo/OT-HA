@@ -738,6 +738,9 @@ def test_averaged_learning_moves_the_integral_into_the_curve():
     assert 1.5 < moved < 4.0
     # the output stays continuous: what left the integral went into the curve
     assert ctrl.state.integral == pytest.approx(-6.0 + moved, abs=0.5)
+    assert ctrl.state.learning == c.LearningState.LEARNING_WINDOW
+    _cycling_room(ctrl, 2.0, t, mean=19.6, amp=0.15)  # next window rejected
+    assert ctrl.state.learning == c.LearningState.ROOM_NOT_STABLE
 
 
 @pytest.mark.parametrize(

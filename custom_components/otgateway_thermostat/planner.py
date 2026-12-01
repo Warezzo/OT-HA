@@ -86,8 +86,13 @@ class HeatUpModel:
     rates: list[Optional[float]] = field(default_factory=lambda: [None] * (len(OUTDOOR_BANDS) + 1))
     episodes: int = 0
     rejected: int = 0
+    # per band: episodes used, and the outliers in a row on the same side
+    counts: list[int] = field(default_factory=lambda: [0] * (len(OUTDOOR_BANDS) + 1))
+    pending: list[list[float]] = field(default_factory=lambda: [[] for _ in range(len(OUTDOOR_BANDS) + 1)])
 
     OUTLIER_FACTOR = 2.0
+    OUTLIER_MIN_COUNT = 3  # a band judges outliers only once it has this many episodes
+    OUTLIER_REPEAT = 3  # this many outliers in a row on the same side: the rate really changed
     RATE_MIN = 0.1
     RATE_MAX = 6.0
     ALPHA = 0.3
@@ -103,18 +108,37 @@ class HeatUpModel:
     def record(self, rate: float, outdoor: Optional[float]) -> bool:
         """Add a measured episode; returns False if it was rejected as an outlier.
 
-        Episodes far from what is already known (less than half or more than
-        twice the current value) are most likely helped or hindered by
-        something else - sun, a fireplace, open windows - and are ignored, so
-        the optimum start is not made too optimistic or too pessimistic.
+        Episodes far from what the band already knows (less than half or more
+        than twice its value, once it has a few episodes) are most likely
+        helped or hindered by something else - sun, a fireplace, open windows -
+        and are ignored, so the optimum start is not made too optimistic or
+        too pessimistic.  When several outliers in a row fall on the same side,
+        the house itself changed (or the first episodes were the odd ones): the
+        band restarts from their mean instead of rejecting forever.
         """
         rate = min(max(rate, self.RATE_MIN), self.RATE_MAX)
         band = _band(outdoor)
         old = self.rates[band]
-        if old is not None and self.episodes >= 2 and not (old / self.OUTLIER_FACTOR <= rate <= old * self.OUTLIER_FACTOR):
-            self.rejected += 1
-            return False
+        pending = self.pending[band]
+        if (
+            old is not None
+            and self.counts[band] >= self.OUTLIER_MIN_COUNT
+            and not (old / self.OUTLIER_FACTOR <= rate <= old * self.OUTLIER_FACTOR)
+        ):
+            if pending and (pending[-1] > old) != (rate > old):
+                pending.clear()  # the other side: not a streak
+            pending.append(rate)
+            if len(pending) < self.OUTLIER_REPEAT:
+                self.rejected += 1
+                return False
+            self.rates[band] = sum(pending) / len(pending)
+            self.counts[band] = len(pending)
+            self.episodes += 1
+            pending.clear()
+            return True
+        pending.clear()
         self.rates[band] = rate if old is None else old + self.ALPHA * (rate - old)
+        self.counts[band] += 1
         self.episodes += 1
         return True
 
@@ -124,7 +148,13 @@ class HeatUpModel:
         return gap / self.rate(outdoor, default)
 
     def as_dict(self) -> dict[str, Any]:
-        return {"rates": list(self.rates), "episodes": self.episodes, "rejected": self.rejected}
+        return {
+            "rates": list(self.rates),
+            "episodes": self.episodes,
+            "rejected": self.rejected,
+            "counts": list(self.counts),
+            "pending": [list(p) for p in self.pending],
+        }
 
     @classmethod
     def from_dict(cls, data: Any) -> HeatUpModel:
@@ -135,6 +165,20 @@ class HeatUpModel:
                 model.rates = rates
             model.episodes = int(data.get("episodes", 0) or 0)
             model.rejected = int(data.get("rejected", 0) or 0)
+            counts = data.get("counts")
+            if isinstance(counts, list) and len(counts) == len(model.counts):
+                model.counts = [int(c) if isinstance(c, (int, float)) else 0 for c in counts]
+            else:
+                # stores before 0.6 kept only the total: a known band counts as
+                # judged when the total was enough to judge it then
+                judged = model.OUTLIER_MIN_COUNT if model.episodes >= model.OUTLIER_MIN_COUNT else model.episodes
+                model.counts = [judged if r is not None else 0 for r in model.rates]
+            pending = data.get("pending")
+            if isinstance(pending, list) and len(pending) == len(model.pending):
+                model.pending = [
+                    [float(v) for v in band if isinstance(v, (int, float))] if isinstance(band, list) else []
+                    for band in pending
+                ]
         return model
 
 
