@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.6.0 – Burner-limited low load, warm-up without relapse, deeper set-backs on time
 
 ### Added
 - **House time constant (observation only).** Nights and absences with the heating off now teach how fast the house cools: from 1 hour after the last heating (4 hours underfloor), with the sun down and the room at least 5 °C above outdoor, each stretch of at least 2 hours gives the cooling coefficient, kept per outdoor band like the heat-up rate. A new diagnostic sensor shows the time constant in hours, with the current cooling rate, the value per band and the last episode as attributes; the learning page shows it too. Nothing uses it to control yet: it is the base for an optional optimum stop once it has been checked on real houses. In the simulation it matches the true air temperature within 10 % and predicts the next night's cooling within 25 %. Reset together with the heat-up rate.
