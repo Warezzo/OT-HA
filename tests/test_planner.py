@@ -210,6 +210,73 @@ def test_warm_up_tracker_measures_episode():
     assert res[0] == pytest.approx(1.2, abs=0.05)
 
 
+def test_heat_up_time_grows_faster_than_the_gap():
+    """Deep set-backs take more than proportionally longer: the model learns the exponent from mixed gaps."""
+    m = p.HeatUpModel()
+
+    def hours(gap):  # 1 h for 2 °C, time ~ gap^1.5
+        return (gap / 2.0) ** 1.5
+
+    for gap in (1.2, 3.5, 2.0, 4.5, 1.5, 3.0, 2.5, 4.0):
+        h = hours(gap)
+        m.record((gap - 0.2) / h, 2.0, gap, h)
+    assert m.exponent == pytest.approx(1.5, abs=0.02)
+    for gap in (1.0, 2.0, 4.0, 5.0):
+        assert m.hours_needed(gap, 2.0, 1.0) == pytest.approx(hours(gap), rel=0.12)
+    # the plain gap / rate of earlier versions is 30 % late at 5 °C and twice too long at 1 °C
+    plain = p.HeatUpModel()
+    for gap in (1.2, 3.5, 2.0, 4.5, 1.5, 3.0, 2.5, 4.0):
+        plain.record((gap - 0.2) / hours(gap), 2.0)
+    assert plain.hours_needed(5.0, 2.0, 1.0) < 0.8 * hours(5.0)
+
+
+def test_heat_up_warm_ups_of_one_size_keep_the_plain_rate():
+    """Without different gaps the exponent cannot be told: same answer as gap / rate."""
+    m, plain = p.HeatUpModel(), p.HeatUpModel()
+    for rate in (1.0, 1.1, 0.9, 1.05, 0.95, 1.0):
+        m.record(rate, 8.0, 3.0, 2.8 / rate)
+        plain.record(rate, 8.0)
+    assert m.exponent == 1.0
+    for gap in (0.5, 2.0, 3.0, 6.0):
+        assert m.hours_needed(gap, 8.0, 1.0) == pytest.approx(plain.hours_needed(gap, 8.0, 1.0))
+
+
+def test_heat_up_exponent_survives_a_restart_and_old_stores_load():
+    m = p.HeatUpModel()
+    for gap in (1.0, 2.0, 3.0, 4.0, 1.5, 3.5):
+        m.record(1.0, 2.0, gap, (gap / 2.0) ** 1.4)
+    restored = p.HeatUpModel.from_dict(m.as_dict())
+    assert restored.exponent == pytest.approx(m.exponent) and restored.exponent > 1.3
+    assert restored.hours_needed(4.0, 2.0, 1.0) == pytest.approx(m.hours_needed(4.0, 2.0, 1.0))
+    # a store from before this version has no history: plain rate
+    old = p.HeatUpModel.from_dict({"rates": [1.2, None, None], "episodes": 4})
+    assert old.exponent == 1.0 and old.hours_needed(2.4, 2.0, 1.0) == pytest.approx(2.0)
+    # only the last episodes count
+    for _ in range(30):
+        m.record(1.0, 2.0, 2.0, 1.0)
+    assert len(m.history) == p.HeatUpModel.HISTORY and m.exponent == 1.0
+
+
+def test_heat_up_outlier_does_not_move_the_exponent():
+    m = p.HeatUpModel()
+    for gap in (1.0, 2.0, 3.0, 4.0, 1.5, 3.5):
+        m.record(1.0, 2.0, gap, (gap / 2.0) ** 1.4)
+    before, history = m.exponent, list(m.history)
+    # an open window: a small gap that took forever
+    assert not m.record(0.1, 2.0, 1.0, 10.0)
+    assert m.exponent == before and m.history == history
+
+
+def test_warm_up_tracker_reports_gap_and_length():
+    tr = p.WarmUpTracker()
+    tr.update(0, 17.0, 20.0, 5.0, True)
+    for i in range(1, 400):
+        if tr.update(i * 30.0, round(17.0 + i * 30 / 3600 * 1.2, 2), 20.0, 5.0, True):
+            break
+    assert tr.last_gap == pytest.approx(3.0)
+    assert tr.last_hours == pytest.approx(2.8 / 1.2, abs=0.02)
+
+
 def test_warm_up_tracker_interrupted_by_target_change():
     tr = p.WarmUpTracker()
     tr.update(0, 17.0, 20.0, 5.0, True)

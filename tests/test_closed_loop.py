@@ -238,3 +238,19 @@ def test_house_time_constant_is_learned_from_night_setbacks(name):
     for ep in episodes[2:]:
         assert ep["used"]
         assert ep["predicted_rate"] == pytest.approx(ep["rate"], rel=0.25)
+
+
+# ---------------------------------------------------------------- optimum start
+@pytest.mark.parametrize("name", ["radiators", "combi_hot_water", "light_house", "old_house_big_boiler"])
+def test_optimum_start_after_deep_and_shallow_setbacks(name):
+    """Comfort at 06:30 after a night at 17 °C and at 17:00 after a day at 19 °C, 0 °C outdoor.
+
+    The plain gap / rate model learns one rate from both warm-ups, so it starts
+    the deep morning warm-up too late (radiators: 3 of 8 mornings missed,
+    combi: every morning) and the shallow evening one too early.  The heat-up
+    time grows faster than the gap; the learned exponent fixes both, with the
+    same gas.
+    """
+    res = sim.run_optimum_start(name, 0.0)
+    assert res["reached"] == res["periods"]
+    assert res["early_min"] <= 15.0  # the 10-minute margin plus a little

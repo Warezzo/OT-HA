@@ -582,6 +582,88 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     return res
 
 
+# (start hour, end hour, eco target before it): a deep night set-back and a shallow day one
+TWO_PERIODS = ((6.5, 8.5, 17.0), (17.0, 22.5, 19.0))
+
+
+def run_optimum_start(profile: str | Profile = "radiators", mean_out: float = 0.0, days: int = 12,
+                      learn_days: int = 4, periods=TWO_PERIODS, comfort: float = 20.5, max_lead_min: float = 180.0,
+                      margin_min: float = 10.0, model=None) -> dict:
+    """Schedule with optimum start, as the integration runs it (planner heat-up model and warm-up tracker).
+
+    Before each comfort period the target goes to comfort when the time the
+    model needs for comfort - room (plus the margin, capped at the maximum
+    lead) reaches the period start.  Statistics after ``learn_days``:
+    ``reached`` = periods whose room got within 0.2 °C of comfort before they
+    ended, ``early_min`` = mean minutes the room was already warm before the
+    period began, ``deficit`` = °C·h per day below comfort - 0.2 inside the periods.
+    """
+    prof = PROFILES[profile] if isinstance(profile, str) else profile
+    plant = Plant(prof, room=18.0)
+    sensor = RoomSensor()
+    ctrl = controller.HeatingController(controller_config(controller, prof, design_flow(prof)))
+    model = model if model is not None else planner.HeatUpModel()
+    tracker = planner.WarmUpTracker()
+    t, last, enabled, setpoint = 0.0, -1e9, False, prof.boiler.min_flow
+    latch = None
+    gas = deficit = 0.0
+    reached: dict[tuple[int, float], float] = {}
+    periods_seen = set()
+    while t < days * 86400:
+        hour = (t / 3600) % 24
+        day = int(t // 86400)
+        out = outdoor_profile(t / 3600, mean_out, 3.0)
+        current = [p for p in periods if p[0] <= hour < p[1]]
+        if t - last >= CONTROL_S:
+            last = t
+            measured = sensor.read(t, plant.s.air)
+            if current:
+                target = comfort
+            else:
+                upcoming = [p for p in periods if p[0] > hour]
+                target = (upcoming or periods)[0][2]
+                if upcoming:
+                    event = upcoming[0][0]
+                    lead_h = min(model.hours_needed(comfort - measured, round(out, 1), 1.0) + margin_min / 60,
+                                 max_lead_min / 60)
+                    if event - hour <= lead_h or latch == (day, event):
+                        latch, target = (day, event), comfort
+            plant.trv_target = target
+            res = ctrl.step(controller.ControlInput(
+                now=t, enabled=True, target=target, room_temp=measured, outdoor_temp=round(out, 1),
+                flow_temp=round(plant.s.hx, 1), dhw_active=plant.s.dhw, flame=plant.s.burner,
+                min_flow_temp=prof.boiler.min_flow, max_flow_temp=prof.boiler.max_flow,
+            ))
+            enabled, setpoint = res.heating_enabled, res.flow_setpoint
+            episode = tracker.update(t, measured, target, round(out, 1), res.heat_demand)
+            if episode is not None:
+                model.record(episode[0], episode[1], tracker.last_gap, tracker.last_hours)
+        plant.step(t, out, enabled, setpoint)
+        if day >= learn_days:
+            p = plant.s.power
+            if p > 0 and not plant.s.dhw:
+                gas += p / efficiency(plant.return_temp, p / prof.boiler.p_max) * DT / 3600
+            for start, end, _ in periods:
+                if start <= hour < end:
+                    periods_seen.add((day, start))
+                key = (day, start)
+                if key not in reached and plant.s.air >= comfort - 0.2 and start - 3.5 <= hour < end:
+                    reached[key] = hour - start
+            if current and plant.s.air < comfort - 0.2:
+                deficit += (comfort - 0.2 - plant.s.air) * DT / 3600
+        t += DT
+    n_days = days - learn_days
+    offsets = list(reached.values())
+    return {
+        "periods": len(periods_seen),
+        "reached": len(offsets),
+        "early_min": round(sum(max(-o, 0.0) for o in offsets) * 60 / max(len(offsets), 1), 1),
+        "deficit": round(deficit / n_days, 3),
+        "gas_kwh_per_day": round(gas / n_days, 1),
+        "gap_exponent": round(getattr(model, "exponent", 1.0), 2),
+    }
+
+
 def learned_curve(res: dict, outdoor: float, target: float = TARGET) -> float:
     params = controller.LearnedParams(gain=res["learned_gain"], offset=res["learned_offset"])
     return controller.curve_flow(target, outdoor, params, res["exponent"])
