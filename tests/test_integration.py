@@ -489,6 +489,30 @@ async def test_silent_room_sensor_falls_back_to_the_curve(hass: HomeAssistant, m
     assert t.output.heating_enabled and t.output.flow_setpoint == 55.0  # plain curve at the design point
 
 
+async def test_room_sensor_dropout_keeps_the_last_reading(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    # a wireless sensor briefly "unavailable" must not run the boiler on the
+    # curve alone while the room is above target
+    entry = await _setup(hass, mqtt_mock, room="21.5", outdoor="0")
+    t = entry.runtime_data
+    await t.async_step()
+    assert not t.output.heating_enabled
+    freezer.tick(timedelta(minutes=10))
+    hass.states.async_set("sensor.room", "unavailable")
+    await hass.async_block_till_done()
+    await t.async_step()
+    assert t.room_temp == 21.5
+    assert t.mode != "no_sensor" and not t.output.heating_enabled
+    # still gone when the reading is as old as a silent sensor may be
+    freezer.tick(timedelta(seconds=ROOM_SENSOR_STALE_S))
+    await t.async_step()
+    assert t.room_temp is None and t.mode == "no_sensor"
+    # back again: a fresh reading is used at once
+    hass.states.async_set("sensor.room", "20.0", {"unit_of_measurement": "°C", "device_class": "temperature"})
+    await hass.async_block_till_done()
+    await t.async_step()
+    assert t.room_temp == 20.0
+
+
 async def test_burner_starts_counted_without_hot_water(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, mqtt_mock)
     t = entry.runtime_data

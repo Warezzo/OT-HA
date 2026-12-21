@@ -229,6 +229,7 @@ class SmartThermostat:
 
         # measurements / outputs
         self.room_temp: Optional[float] = None
+        self._room_seen: Optional[datetime] = None  # when the room sensor last gave a reading
         self.outdoor_temp: Optional[float] = None
         self.output: Optional[ControlOutput] = None
         self.started = False
@@ -385,7 +386,20 @@ class SmartThermostat:
 
     @callback
     def _read_sensors(self) -> None:
-        self.room_temp = self._state_float(self.hass, self.indoor_entity, ROOM_SENSOR_STALE_S)
+        room = self._state_float(self.hass, self.indoor_entity, ROOM_SENSOR_STALE_S)
+        if room is not None:
+            self.room_temp = room
+            state = self.hass.states.get(self.indoor_entity)
+            self._room_seen = getattr(state, "last_reported", None) or state.last_updated
+        elif (
+            self._room_seen is None
+            or (dt_util.utcnow() - self._room_seen).total_seconds() > ROOM_SENSOR_STALE_S
+        ):
+            self.room_temp = None
+        # else: a wireless sensor that drops to "unavailable" for a few minutes
+        # keeps its last reading until it is as old as a silent sensor may be.
+        # Without this, each drop ran the controller on the curve alone, which
+        # lit the burner with the room well above an eco target.
         # None when unavailable or silent: the controller keeps the curve on the
         # last known value but stops learning (state no_outdoor)
         self.outdoor_temp = self._state_float(self.hass, self.outdoor_entity, OUTDOOR_SENSOR_STALE_S)
