@@ -15,6 +15,8 @@ Open an issue with:
 ```bash
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements_test.txt ruff   # Python 3.14; requirements_test_min.txt for the oldest supported HA (Python 3.13)
+# apply Home Assistant's own pins (pip ignores them otherwise; CI does the same)
+pip install -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')" -r requirements_test.txt
 pytest
 ruff check custom_components tests
 python tests/simulation.py

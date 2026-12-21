@@ -47,6 +47,11 @@ jobs:
         with:
           python-version: ${{ matrix.python }}
       - run: pip install -r ${{ matrix.requirements }}
+      # Home Assistant pins its dependencies (bluetooth libraries and more) in package_constraints.txt,
+      # but pip does not read that file. Without it, a new release of an unpinned dependency breaks the
+      # test fixtures (habluetooth 10.0 removed util.recover_adapter, which the bluetooth fixture patches).
+      - name: Apply Home Assistant's own dependency pins
+        run: pip install -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')" -r ${{ matrix.requirements }}
       - run: pytest -q -p no:sugar --cov=custom_components/otgateway_thermostat --cov-report=term-missing --cov-fail-under=90
   # Not pinned: whatever Home Assistant is newest today. Runs weekly and on demand only,
   # so a new Home Assistant release cannot turn an unrelated pull request red.
@@ -59,6 +64,8 @@ jobs:
         with:
           python-version: "3.14"
       - run: pip install --upgrade pytest-homeassistant-custom-component
+      - name: Apply Home Assistant's own dependency pins
+        run: pip install -c "$(python -c 'import homeassistant, pathlib; print(pathlib.Path(homeassistant.__file__).with_name("package_constraints.txt"))')" pytest-homeassistant-custom-component
       - run: python -c "from homeassistant.const import __version__; print('Home Assistant', __version__)"
       - run: pytest -q -p no:sugar
   lint:
