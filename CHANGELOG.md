@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+- **A room sensor that drops out for a few minutes no longer lights the boiler.** A wireless sensor (BTHome, Zigbee) that turned `unavailable` even for one minute switched the controller to the curve-only fallback at once, and on the curve alone it heated whenever the curve asked for more than target + 2 °C: in real history the boiler started for 1-5 minutes in the eco period with the room 3 °C above target, a few times a week. The last reading is now kept until it is 90 minutes old, the same limit as a sensor that stops reporting; only then does the curve-only fallback start.
+
 ## 0.6.0 – Burner-limited low load, warm-up without relapse, deeper set-backs on time
 
 ### Added
