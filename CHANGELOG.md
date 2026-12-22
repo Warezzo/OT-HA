@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.7.0 – Hard flow limit, safer start, underfloor defaults
 
 ### Added
 - **Defaults for underfloor heating.** New underfloor installations start from a 35 °C design flow, a 45 °C maximum and a 5 °C warm-up boost, instead of the radiator values (55, 65 and 20 °C). The setup asks for the emitters first and then proposes the curve and the maximum flow that fit them; changing the emitters in the options proposes the new values once before saving. Existing installations keep the values they run with.
@@ -29,7 +29,7 @@
 
 ### Internal
 - GitHub Actions pinned to commits, with monthly updates proposed by Dependabot.
-- Unused code removed.
+- Unused code removed, and the control step split into smaller parts with identical results.
 
 ## 0.6.1 – Room sensor dropouts no longer light the boiler
 

@@ -396,6 +396,24 @@ class _State:
     sent_setpoint_at: float = -1e9
 
 
+@dataclass(frozen=True)
+class _Request:
+    """What one step asks for: the flow, how it was built and the low-load limits."""
+
+    room: float
+    predicted: float
+    error: float
+    error_pred: float
+    curve: float
+    p_term: float
+    boost_ramp: float  # warm-up boost before the slow release
+    boost: float
+    requested: float
+    floor: float
+    threshold: float  # low load is used below this requested flow
+    burner_limited: bool
+
+
 @dataclass
 class HeatingController:
     """Stateful controller, call :meth:`step` periodically (e.g. every 30 s)."""
@@ -500,74 +518,81 @@ class HeatingController:
 
     # --------------------------------------------------------------------- step
     def step(self, inp: ControlInput) -> ControlOutput:
-        cfg = self.cfg
+        """One control step: inputs, request (curve + correction), then on/off and setpoint."""
         st = self.state
         now = inp.now
         dt = 0.0 if st.last_time is None else max(0.0, min(now - st.last_time, 600.0))
         st.last_time = now
         low, high = self._limits(inp)
+        self._track_target(inp.target, now)
+        outdoor = self._track_outdoor(inp.outdoor_temp, dt)
 
-        if st.last_target is None or abs(inp.target - st.last_target) > 0.01:
-            st.target_changed_at = now
-            st.stable_since = None
-            st.filtered = None
-            st.last_target = inp.target
-            st.boost = 0.0
-            # the room peak and length of a cycle started under another target
-            # say nothing about the run flow: drop them
-            st.cycle_started_at = None
-            st.cycle_peak = None
-            st.burn_cycle = False
-            st.cycles.clear()
-
-        if inp.outdoor_temp is not None:
-            st.last_outdoor = inp.outdoor_temp
-            if st.outdoor_att is None:
-                st.outdoor_att = inp.outdoor_temp
-            elif dt > 0:
-                st.outdoor_att += min(1.0, dt / (cfg.outdoor_attenuation_min * 60.0)) * (
-                    inp.outdoor_temp - st.outdoor_att
-                )
-        if st.last_outdoor is None:
-            outdoor = cfg.design_outdoor_temp + 10.0  # mild default until known
-        else:
-            att = st.outdoor_att if st.outdoor_att is not None else st.last_outdoor
-            outdoor = cfg.outdoor_mix * st.last_outdoor + (1.0 - cfg.outdoor_mix) * att
-
-        # ---- heating off
         if not inp.enabled:
-            st.learning = LearningState.HEATING_OFF
-            st.integral = 0.0
-            st.filtered = None
-            st.target_changed_at = now
-            st.low_load = False
-            st.phase_on = False
-            st.blocked = False
-            st.boost = 0.0
-            self._set_heating(False, now)
-            return ControlOutput(
-                heating_enabled=False, flow_setpoint=self._setpoint(low, now, force=True), mode=ControlMode.OFF
-            )
+            return self._heating_off(low, now)
+        if inp.room_temp is None:
+            return self._curve_only(inp, outdoor, low, high)
 
+        r = self._request(inp, inp.room_temp, outdoor, low, high, dt)
+        # the stateless ramp: a held boost must not hide a burner cycling by itself
+        self._watch_flame(inp, r.requested, low, r.threshold, r.boost_ramp, now, dt)
+        if st.low_load and st.cycle_started_at is not None:
+            st.cycle_peak = r.room if st.cycle_peak is None else max(st.cycle_peak, r.room)
+
+        if st.blocked:
+            return self._satisfied(inp, r)
+        phase_flow = self._phase_flow(r, high)
+        self._choose_regime(r, phase_flow, now)
+        if st.low_load:
+            return self._low_load(inp, r, phase_flow)
+        return self._modulate(inp, r, high)
+
+    # ---- inputs
+
+    def _track_target(self, target: float, now: float) -> None:
+        """Restart what depends on the target when it changes."""
+        st = self.state
+        if st.last_target is not None and abs(target - st.last_target) <= 0.01:
+            return
+        st.target_changed_at = now
+        st.stable_since = None
+        st.filtered = None
+        st.last_target = target
+        st.boost = 0.0
+        # the room peak and length of a cycle started under another target
+        # say nothing about the run flow: drop them
+        st.cycle_started_at = None
+        st.cycle_peak = None
+        st.burn_cycle = False
+        st.cycles.clear()
+
+    def _track_outdoor(self, outdoor_temp: Optional[float], dt: float) -> float:
+        """Outdoor temperature used by the curve: a mix of the actual and the attenuated one."""
+        cfg = self.cfg
+        st = self.state
+        if outdoor_temp is not None:
+            st.last_outdoor = outdoor_temp
+            if st.outdoor_att is None:
+                st.outdoor_att = outdoor_temp
+            elif dt > 0:
+                st.outdoor_att += min(1.0, dt / (cfg.outdoor_attenuation_min * 60.0)) * (outdoor_temp - st.outdoor_att)
+        if st.last_outdoor is None:
+            return cfg.design_outdoor_temp + 10.0  # mild default until known
+        att = st.outdoor_att if st.outdoor_att is not None else st.last_outdoor
+        return cfg.outdoor_mix * st.last_outdoor + (1.0 - cfg.outdoor_mix) * att
+
+    # ---- request
+
+    def _request(
+        self, inp: ControlInput, room: float, outdoor: float, low: float, high: float, dt: float
+    ) -> _Request:
+        """Requested flow: curve + proportional + integral + warm-up boost, filtered.
+
+        Also updates the overshoot block, the integral and the learned curve.
+        """
+        cfg = self.cfg
+        st = self.state
+        now = inp.now
         curve = curve_flow(inp.target, outdoor, self.params, cfg.emitter_exponent)
-        room = inp.room_temp
-
-        # ---- no room sensor: run on the curve only
-        if room is None:
-            st.learning = LearningState.NO_ROOM_SENSOR
-            self._trend.reset()
-            st.trend = 0.0
-            st.stable_since = None
-            requested = curve + st.integral
-            self._switch(requested > inp.target + 2.0, now, force=True)
-            return ControlOutput(
-                heating_enabled=st.heating_on,
-                flow_setpoint=self._setpoint(min(max(requested, low), high), now),
-                mode=ControlMode.NO_SENSOR,
-                requested_flow=requested,
-                curve_flow=curve,
-                i_term=st.integral,
-            )
 
         # ---- trend and prediction
         self._trend.add(now, room)
@@ -588,14 +613,7 @@ class HeatingController:
         ramp = (gap - cfg.warm_up_start) / max(cfg.warm_up_full - cfg.warm_up_start, 0.1)
         boost_ramp = cfg.max_boost * min(max(ramp, 0.0), 1.0)
 
-        # ---- overshoot protection (actual or predicted)
-        if not st.blocked and (
-            room >= inp.target + cfg.overshoot_off
-            or (room >= inp.target and predicted >= inp.target + cfg.overshoot_off)
-        ):
-            st.blocked = True
-        elif st.blocked and room <= inp.target + cfg.overshoot_on and predicted < inp.target + cfg.overshoot_off:
-            st.blocked = False
+        self._update_block(inp.target, room, predicted)
 
         # on-phase flow of classic low load, and the requested flow below which low load is used
         if cfg.low_load_enabled:
@@ -606,16 +624,57 @@ class HeatingController:
         burner_limited = cfg.low_load_enabled and self.params.low_load_threshold > 0
         boost = self._release_boost(inp, boost_ramp, error, outdoor, burner_limited, dt)
 
-        # ---- conditional integral (only near target, not when the trend already closes the gap)
+        # ---- conditional integral
         correction = self._correction(p_term, st.integral, boost)
         output = curve + correction
         # the lowest heat the output can represent: with low-load cycling the duty
         # reaches 0 when the flow falls to room temperature, otherwise the floor
         lower = room if cfg.low_load_enabled else floor
-        closing = abs(error) > 0.3 and ((error > 0 and delta >= error) or (error < 0 and delta <= error))
         saturated = (
             error > 0 and (output >= high or correction >= cfg.max_correction or 0 < cfg.max_boost <= boost)
         ) or (error < 0 and (output <= lower or correction <= -cfg.max_correction))
+        self._integrate(inp, error, delta, saturated, dt)
+
+        # ---- self-tuning of the curve
+        self._learn(inp, outdoor, error, now, dt)
+        curve = curve_flow(inp.target, outdoor, self.params, cfg.emitter_exponent)
+        raw = curve + self._correction(p_term, st.integral, boost)
+        # first-order filter against sensor quantisation; fast right after a target change
+        if st.filtered is None or now - st.target_changed_at <= cfg.setpoint_fast_window_s:
+            st.filtered = raw
+        elif dt > 0:
+            st.filtered += min(1.0, dt / cfg.filter_time_s) * (raw - st.filtered)
+
+        return _Request(
+            room=room,
+            predicted=predicted,
+            error=error,
+            error_pred=error_pred,
+            curve=curve,
+            p_term=p_term,
+            boost_ramp=boost_ramp,
+            boost=boost,
+            requested=st.filtered,
+            floor=floor,
+            threshold=threshold,
+            burner_limited=burner_limited,
+        )
+
+    def _update_block(self, target: float, room: float, predicted: float) -> None:
+        """Overshoot protection (actual or predicted)."""
+        cfg = self.cfg
+        st = self.state
+        off_at = target + cfg.overshoot_off
+        if not st.blocked:
+            st.blocked = room >= off_at or (room >= target and predicted >= off_at)
+        elif room <= target + cfg.overshoot_on and predicted < off_at:
+            st.blocked = False
+
+    def _integrate(self, inp: ControlInput, error: float, delta: float, saturated: bool, dt: float) -> None:
+        """Conditional integral: only near target, and not when the trend already closes the gap."""
+        cfg = self.cfg
+        st = self.state
+        closing = abs(error) > 0.3 and ((error > 0 and delta >= error) or (error < 0 and delta <= error))
         if (
             dt > 0
             and abs(error) < cfg.integral_band
@@ -628,101 +687,128 @@ class HeatingController:
             st.integral += cfg.kp * error * dt / (cfg.integral_time_min * 60.0)
             st.integral = max(-cfg.integral_limit, min(cfg.integral_limit, st.integral))
 
-        # ---- self-tuning of the curve
-        self._learn(inp, outdoor, error, now, dt)
-        curve = curve_flow(inp.target, outdoor, self.params, cfg.emitter_exponent)
-        correction = self._correction(p_term, st.integral, boost)
-        raw = curve + correction
-        # first-order filter against sensor quantisation; fast right after a target change
-        if st.filtered is None or now - st.target_changed_at <= cfg.setpoint_fast_window_s:
-            st.filtered = raw
-        elif dt > 0:
-            alpha = min(1.0, dt / cfg.filter_time_s)
-            st.filtered += alpha * (raw - st.filtered)
-        requested = st.filtered
+    # ---- output
 
-        # the stateless ramp: a held boost must not hide a burner cycling by itself
-        self._watch_flame(inp, requested, low, threshold, boost_ramp, now, dt)
+    def _output(self, r: _Request, setpoint: float, mode: ControlMode, duty: float, **kwargs: Any) -> ControlOutput:
+        st = self.state
+        return ControlOutput(
+            heating_enabled=st.heating_on,
+            flow_setpoint=setpoint,
+            mode=mode,
+            duty=duty,
+            requested_flow=r.requested,
+            curve_flow=r.curve,
+            p_term=r.p_term,
+            i_term=st.integral,
+            room_trend=st.trend,
+            room_predicted=r.predicted,
+            floor_flow=r.floor,
+            threshold_flow=r.threshold,
+            boost=r.boost,
+            **kwargs,
+        )
 
-        common = {
-            "requested_flow": requested,
-            "curve_flow": curve,
-            "p_term": p_term,
-            "i_term": st.integral,
-            "room_trend": st.trend,
-            "room_predicted": predicted,
-            "floor_flow": floor,
-            "threshold_flow": threshold,
-            "boost": boost,
-        }
+    def _heating_off(self, low: float, now: float) -> ControlOutput:
+        st = self.state
+        st.learning = LearningState.HEATING_OFF
+        st.integral = 0.0
+        st.filtered = None
+        st.target_changed_at = now
+        st.low_load = False
+        st.phase_on = False
+        st.blocked = False
+        st.boost = 0.0
+        self._set_heating(False, now)
+        return ControlOutput(
+            heating_enabled=False, flow_setpoint=self._setpoint(low, now, force=True), mode=ControlMode.OFF
+        )
 
-        if st.low_load and st.cycle_started_at is not None:
-            st.cycle_peak = room if st.cycle_peak is None else max(st.cycle_peak, room)
+    def _curve_only(self, inp: ControlInput, outdoor: float, low: float, high: float) -> ControlOutput:
+        """No room sensor: run on the curve only."""
+        st = self.state
+        curve = curve_flow(inp.target, outdoor, self.params, self.cfg.emitter_exponent)
+        st.learning = LearningState.NO_ROOM_SENSOR
+        self._trend.reset()
+        st.trend = 0.0
+        st.stable_since = None
+        requested = curve + st.integral
+        self._switch(requested > inp.target + 2.0, inp.now, force=True)
+        return ControlOutput(
+            heating_enabled=st.heating_on,
+            flow_setpoint=self._setpoint(min(max(requested, low), high), inp.now),
+            mode=ControlMode.NO_SENSOR,
+            requested_flow=requested,
+            curve_flow=curve,
+            i_term=st.integral,
+        )
 
-        if st.blocked:
-            # low load (if active) carries on after the block: the block is part
-            # of the off phase, and the cycle statistics are kept
-            if st.low_load and st.phase_on:
-                st.burn_cycle = True
-            st.phase_on = False
-            st.phase_end = now
-            self._switch(False, now, force=room >= inp.target + 1.0)
-            return ControlOutput(
-                heating_enabled=st.heating_on,
-                flow_setpoint=self._setpoint(floor, now),
-                mode=ControlMode.SATISFIED if not st.heating_on else ControlMode.MODULATING,
-                duty=0.0,
-                **common,
-            )
+    def _satisfied(self, inp: ControlInput, r: _Request) -> ControlOutput:
+        """Overshoot block: heating off.
 
-        # ---- modulating vs low load
-        # flow of low-load on phases.  On a burner-limited boiler each on phase
-        # is one burner run: it goes above the request so that the run stores
-        # enough heat in the water
-        if burner_limited:
-            phase_flow = min(
-                max(floor, requested + cfg.low_load_hysteresis) + self.params.low_load_run_overshoot, high
-            )
-        else:
-            phase_flow = floor
-        if cfg.low_load_enabled:
-            if st.low_load and requested >= threshold + cfg.low_load_hysteresis:
-                st.low_load = False
-            elif not st.low_load and requested < threshold:
-                st.low_load = True
-                st.phase_on = st.heating_on
-                st.phase_end = now  # plan a phase right away
-                st.cycle_started_at = None
-                st.burn_cycle = False
-                if st.heating_on:
-                    # already burning: this is the on phase, counted from when
-                    # heating was switched on (not an immediate off phase)
-                    times = self._phase_times(low_load_duty(requested, room, phase_flow, cfg.emitter_exponent))
-                    on_time = cfg.cycle_period_min * 60 if times is None else times[0]
-                    self._start_on_phase(phase_flow, now)
-                    st.phase_planned = on_time
-                    st.phase_end = max(now, st.heating_changed_at + on_time)
-        else:
+        Low load (if active) carries on after the block: the block is part of
+        the off phase, and the cycle statistics are kept.
+        """
+        st = self.state
+        now = inp.now
+        if st.low_load and st.phase_on:
+            st.burn_cycle = True
+        st.phase_on = False
+        st.phase_end = now
+        self._switch(False, now, force=r.room >= inp.target + 1.0)
+        mode = ControlMode.MODULATING if st.heating_on else ControlMode.SATISFIED
+        return self._output(r, self._setpoint(r.floor, now), mode, duty=0.0)
+
+    def _phase_flow(self, r: _Request, high: float) -> float:
+        """Flow of low-load on phases.
+
+        On a burner-limited boiler each on phase is one burner run: it goes above
+        the request so that the run stores enough heat in the water.
+        """
+        if not r.burner_limited:
+            return r.floor
+        run_flow = max(r.floor, r.requested + self.cfg.low_load_hysteresis)
+        return min(run_flow + self.params.low_load_run_overshoot, high)
+
+    def _choose_regime(self, r: _Request, phase_flow: float, now: float) -> None:
+        """Enter or leave low load, with a hysteresis on the requested flow."""
+        cfg = self.cfg
+        st = self.state
+        if not cfg.low_load_enabled:
             st.low_load = False
+        elif st.low_load:
+            st.low_load = r.requested < r.threshold + cfg.low_load_hysteresis
+        elif r.requested < r.threshold:
+            st.low_load = True
+            st.phase_on = st.heating_on
+            st.phase_end = now  # plan a phase right away
+            st.cycle_started_at = None
+            st.burn_cycle = False
+            if st.heating_on:
+                # already burning: this is the on phase, counted from when
+                # heating was switched on (not an immediate off phase)
+                times = self._phase_times(low_load_duty(r.requested, r.room, phase_flow, cfg.emitter_exponent))
+                on_time = cfg.cycle_period_min * 60 if times is None else times[0]
+                self._start_on_phase(phase_flow, now)
+                st.phase_planned = on_time
+                st.phase_end = max(now, st.heating_changed_at + on_time)
 
-        if not st.low_load:
-            want_on = requested > inp.target + 1.0
-            self._switch(want_on, now)
-            setpoint = min(max(requested, floor), high)
-            warm = boost > 0 and boost >= p_term + st.integral
-            mode = ControlMode.WARM_UP if warm else ControlMode.MODULATING
-            return ControlOutput(
-                heating_enabled=st.heating_on,
-                flow_setpoint=self._setpoint(setpoint, now),
-                mode=mode if st.heating_on else ControlMode.SATISFIED,
-                duty=1.0 if st.heating_on else 0.0,
-                **common,
-            )
+    def _modulate(self, inp: ControlInput, r: _Request, high: float) -> ControlOutput:
+        """The boiler can follow the request: heating on at the requested flow."""
+        st = self.state
+        self._switch(r.requested > inp.target + 1.0, inp.now)
+        setpoint = self._setpoint(min(max(r.requested, r.floor), high), inp.now)
+        if not st.heating_on:
+            return self._output(r, setpoint, ControlMode.SATISFIED, duty=0.0)
+        warm = r.boost > 0 and r.boost >= r.p_term + st.integral
+        return self._output(r, setpoint, ControlMode.WARM_UP if warm else ControlMode.MODULATING, duty=1.0)
 
-        # ---- low-load cycling
-        duty = low_load_duty(requested, room, phase_flow, cfg.emitter_exponent)
-        if burner_limited:
-            self._burner_limited_cycle(inp, now, phase_flow, error, error_pred)
+    def _low_load(self, inp: ControlInput, r: _Request, phase_flow: float) -> ControlOutput:
+        """The request is below what the boiler can hold: on and off phases."""
+        st = self.state
+        now = inp.now
+        duty = low_load_duty(r.requested, r.room, phase_flow, self.cfg.emitter_exponent)
+        if r.burner_limited:
+            self._burner_limited_cycle(inp, now, phase_flow, r.error, r.error_pred)
         elif st.phase_on and st.heating_on and st.phase_flame_lost and duty < 0.98:
             # the burner stopped by itself: this run was the on phase
             self._end_burner_run(duty, now)
@@ -735,15 +821,9 @@ class HeatingController:
             self._next_phase(duty, now, phase_flow)
         self._switch(st.phase_on, now)
         on_flow = st.phase_flow if st.phase_on and st.phase_flow is not None else phase_flow
-
-        return ControlOutput(
-            heating_enabled=st.heating_on,
-            flow_setpoint=self._setpoint(on_flow, now, force=True),
-            mode=ControlMode.LOW_LOAD_ON if st.heating_on else ControlMode.LOW_LOAD_OFF,
-            duty=duty,
-            phase_remaining_s=max(0.0, st.phase_end - now),
-            **common,
-        )
+        setpoint = self._setpoint(on_flow, now, force=True)
+        mode = ControlMode.LOW_LOAD_ON if st.heating_on else ControlMode.LOW_LOAD_OFF
+        return self._output(r, setpoint, mode, duty, phase_remaining_s=max(0.0, st.phase_end - now))
 
     def _release_boost(
         self, inp: ControlInput, ramp: float, error: float, outdoor: float, burner_limited: bool, dt: float
