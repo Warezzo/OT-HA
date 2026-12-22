@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+### Changed
+- **The setup is written for people who are not heating engineers.** The two pages use plain names (for example "Water temperature on the coldest days" instead of "Flow temperature at design conditions"), say which values to keep when in doubt, and point to the exact field of the OTGateway web page for the prefix. Every field has a **❓** that opens a longer explanation with typical values. The same fields in the options (Boiler and control) have the same texts. No value or behaviour changes.
+
 ## 0.7.0 – Hard flow limit, safer start, underfloor defaults
 
 ### Added

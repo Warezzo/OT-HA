@@ -2,41 +2,43 @@
   "config": {
     "step": {
       "user": {
-        "title": "OTGateway Smart Thermostat",
-        "description": "Connects to an OTGateway (Laxilef firmware) over MQTT. The gateway equitherm and PID will be disabled: this integration drives the flow setpoint.",
+        "title": "Connection and sensors",
+        "description": "**Step 1 of 2.** Connect the thermostat to the OTGateway board that drives the boiler. From now on this integration decides how hot the water should be: the Equitherm and PID functions of the board are turned off automatically.\n\nTap the **❓** below a field for more details.",
         "data": {
-          "prefix": "OTGateway MQTT prefix",
-          "indoor_sensor": "Room temperature sensor",
-          "outdoor_sensor": "Outdoor temperature (sensor or weather)",
-          "emitter": "Heat emitters"
+          "prefix": "OTGateway device prefix",
+          "indoor_sensor": "Room temperature",
+          "outdoor_sensor": "Outdoor temperature",
+          "emitter": "Heating system"
         },
         "data_description": {
-          "prefix": "The 'Prefix' field of the gateway MQTT page (default otgateway_ followed by the chip ID).",
-          "outdoor_sensor": "An outdoor sensor or the weather entity (e.g. weather.forecast_home)."
+          "prefix": "The name the board uses on MQTT. Copy it exactly from the board.{help}Where do I find it?{answer}Open the OTGateway web page, go to the MQTT settings and copy the “Device prefix” field (not “HomeAssistant discovery prefix”), with the same upper and lower case. When you submit, the integration checks that the board answers.{end}",
+          "indoor_sensor": "The thermometer of the room to keep at the right temperature.{help}Which one do I choose?{answer}This room decides for the whole house: choose one you spend time in, such as the living room, not the kitchen or the bathroom. Keep the sensor away from radiators, sun and draughts. If it sends no data for more than 90 minutes it is ignored, and the thermostat follows the outdoor temperature only.{end}",
+          "outdoor_sensor": "An outdoor thermometer or, if you do not have one, the Home Assistant weather.{help}What is it for?{answer}The house loses more heat when it is cold: knowing the outdoor temperature, the thermostat heats the water more before the room cools down. A sensor in the shade, away from warm walls, is the most accurate choice. Otherwise choose the weather entity, for example weather.forecast_home.{end}",
+          "emitter": "How the heat reaches the rooms: radiators or underfloor heating.{help}What does it change?{answer}Underfloor heating uses much cooler water than radiators (about 35 °C instead of 55 °C) and reacts more slowly. This choice sets the proposed water temperatures and how the thermostat predicts the room temperature.{end}"
         }
       },
       "curve": {
-        "title": "Starting curve",
-        "description": "The starting point of the heating curve, which is then learned, and the maximum flow temperature. The proposed values fit the chosen emitters.",
+        "title": "Water temperature",
+        "description": "**Step 2 of 2.** The colder it is outside, the hotter the water the boiler sends to the radiators or the floor must be. These values tell the thermostat where to start.\n\n**If you do not know them, keep the proposed ones:** they fit the heating system you chose. The thermostat then learns your house and corrects itself; the maximum temperature stays the one you set here.",
         "data": {
-          "design_outdoor_temp": "Design outdoor temperature",
-          "design_flow_temp": "Flow temperature at design conditions",
-          "max_flow_temp": "Maximum flow temperature"
+          "design_outdoor_temp": "Outdoor temperature on the coldest days",
+          "design_flow_temp": "Water temperature on the coldest days",
+          "max_flow_temp": "Maximum water temperature"
         },
         "data_description": {
-          "design_outdoor_temp": "Coldest outdoor temperature the system is designed for (Rome ≈ 0 °C). Only the starting point: the curve is learned.",
-          "design_flow_temp": "Flow temperature needed to keep 20 °C at that outdoor temperature (radiators ≈ 55-60 °C, underfloor ≈ 35 °C).",
-          "max_flow_temp": "Never exceeded by this integration. Radiators ≈ 55-65 °C, underfloor ≈ 35-45 °C: for underfloor also keep the limiting thermostat of the system."
+          "design_outdoor_temp": "How cold it gets where you live on the coldest days of a normal winter.{help}Which value do I enter?{answer}Not the all-time record, but the cold that comes back almost every winter. Heating designers use for example 0 °C in Rome, -5 °C in Milan and -8 °C in Turin; in the mountains it is lower. The documents of the heating system call it “design outdoor temperature”.{end}",
+          "design_flow_temp": "How hot the water leaving the boiler must be to keep 20 °C at home in that cold.{help}Which value do I enter?{answer}Usually 55-60 °C with radiators, or even 45-50 °C in a well insulated house; about 35 °C with underfloor heating. A few degrees off is not a problem, because the thermostat corrects it while learning the house. The documents of the heating system call it “flow temperature”.{end}",
+          "max_flow_temp": "The thermostat never asks for hotter water than this. With underfloor heating, do not exceed the maximum your floor allows.{help}Which value do I enter?{answer}55-65 °C with radiators, 35-45 °C with underfloor heating. Do not set it below the water temperature on the coldest days, or the house will not get warm enough in a frost. With underfloor heating also keep the safety thermostat of the system active. The only exception to this limit is a higher minimum temperature set inside OTGateway.{end}"
         }
       }
     },
     "error": {
-      "no_gateway": "No OTGateway data received on PREFIX/state. Check the prefix and that MQTT is enabled on the gateway.",
+      "no_gateway": "OTGateway does not answer on this prefix. Check that it is identical to the “Device prefix” field of the board, that the board is on, and that MQTT is enabled and connected to the same broker as Home Assistant.",
       "invalid_prefix": "The prefix cannot be empty or contain + or #."
     },
     "abort": {
       "already_configured": "This gateway is already configured.",
-      "mqtt_required": "The MQTT integration must be set up first."
+      "mqtt_required": "Set up the MQTT integration in Home Assistant first, then add this one again."
     }
   },
   "options": {
@@ -68,12 +70,12 @@
       "control": {
         "title": "Boiler and control",
         "data": {
-          "outdoor_sensor": "Outdoor temperature (sensor or weather)",
-          "emitter": "Heat emitters",
-          "design_outdoor_temp": "Design outdoor temperature",
-          "design_flow_temp": "Flow temperature at design conditions",
-          "min_flow_temp": "Minimum flow setpoint (0 = from boiler)",
-          "max_flow_temp": "Maximum flow setpoint",
+          "outdoor_sensor": "Outdoor temperature",
+          "emitter": "Heating system",
+          "design_outdoor_temp": "Outdoor temperature on the coldest days",
+          "design_flow_temp": "Water temperature on the coldest days",
+          "min_flow_temp": "Minimum water temperature (0 = from boiler)",
+          "max_flow_temp": "Maximum water temperature",
           "low_load_enabled": "Low-load cycling",
           "cycle_period_min": "Low-load cycle period",
           "min_on_time_min": "Minimum burner on time",
@@ -87,9 +89,14 @@
           "prediction_horizon_min": "Prediction horizon (0 = auto)"
         },
         "data_description": {
+          "outdoor_sensor": "An outdoor thermometer or, if you do not have one, the Home Assistant weather.{help}What is it for?{answer}The house loses more heat when it is cold: knowing the outdoor temperature, the thermostat heats the water more before the room cools down. A sensor in the shade, away from warm walls, is the most accurate choice. Otherwise choose the weather entity, for example weather.forecast_home.{end}",
+          "emitter": "How the heat reaches the rooms: radiators or underfloor heating.{help}What does it change?{answer}Underfloor heating uses much cooler water than radiators (about 35 °C instead of 55 °C) and reacts more slowly. This choice sets the proposed water temperatures and how the thermostat predicts the room temperature.{end}",
+          "design_outdoor_temp": "How cold it gets where you live on the coldest days of a normal winter.{help}Which value do I enter?{answer}Not the all-time record, but the cold that comes back almost every winter. Heating designers use for example 0 °C in Rome, -5 °C in Milan and -8 °C in Turin; in the mountains it is lower. The documents of the heating system call it “design outdoor temperature”. Once the curve has been learned, a new value changes it only after “Reset the learned curve” in Learning status.{end}",
+          "design_flow_temp": "How hot the water leaving the boiler must be to keep 20 °C at home in that cold.{help}Which value do I enter?{answer}Usually 55-60 °C with radiators, or even 45-50 °C in a well insulated house; about 35 °C with underfloor heating. A few degrees off is not a problem, because the thermostat corrects it while learning the house. The documents of the heating system call it “flow temperature”. Once the curve has been learned, a new value changes it only after “Reset the learned curve” in Learning status.{end}",
           "min_flow_temp": "Leave 0 to use the boiler minimum (e.g. 40 °C on Riello with P417 default).",
-          "modulation_sensor": "Last part of the topic PREFIX/sensors/NAME, e.g. modulation_level.",
+          "max_flow_temp": "The thermostat never asks for hotter water than this. With underfloor heating, do not exceed the maximum your floor allows.{help}Which value do I enter?{answer}55-65 °C with radiators, 35-45 °C with underfloor heating. Do not set it below the water temperature on the coldest days, or the house will not get warm enough in a frost. With underfloor heating also keep the safety thermostat of the system active. The only exception to this limit is a higher minimum temperature set inside OTGateway.{end}",
           "cycle_period_min": "Length of an on+off cycle when the house needs less than the boiler minimum power.",
+          "modulation_sensor": "Last part of the topic PREFIX/sensors/NAME, e.g. modulation_level.",
           "max_boost": "°C added to the curve when the room is well below target; reduced as the room approaches it.",
           "prediction_horizon_min": "How far ahead the room temperature is projected from its trend. Automatic: 30 min radiators, 90 min underfloor."
         }
@@ -145,7 +152,7 @@
     "error": {
       "schedule_entity_required": "Select the schedule entity or disable the schedule.",
       "persons_required": "Select at least one person or disable presence.",
-      "emitter_changed": "The emitters changed: design flow, maximum flow and warm-up boost now show the values proposed for them. Check them and save again."
+      "emitter_changed": "You changed the heating system: the water temperature on the coldest days, the maximum water temperature and the maximum warm-up boost now show the proposed values. Check them and save again."
     }
   },
   "issues": {

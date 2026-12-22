@@ -115,14 +115,16 @@ Copy `custom_components/otgateway_thermostat` into `config/custom_components/` a
 
 Go to **Settings → Devices & services → Add integration → OTGateway Smart Thermostat**.
 
+The setup has two pages. Every field has a short description and a **❓** that opens a longer one. If you do not know the values of the second page, keep the proposed ones.
+
 | Field | Notes |
 |---|---|
-| OTGateway MQTT prefix | The *Prefix* field of the gateway MQTT page. Default `otgateway_` followed by the chip ID |
-| Room temperature sensor | The reference room |
+| OTGateway device prefix | The *Device prefix* field in the MQTT settings of the gateway web page (not the *HomeAssistant discovery prefix*) |
+| Room temperature | The sensor of the reference room |
 | Outdoor temperature | A sensor or `weather.forecast_home` |
-| Heat emitters | Radiators or underfloor |
-| Design outdoor / design flow temperature | Second page. Only the starting point of the curve, which is then learned. Example for Rome: 0 °C / 55 °C with radiators, 35 °C underfloor |
-| Maximum flow setpoint | Second page. Hard limit: 65 °C proposed for radiators, 45 °C underfloor. Check what your floor allows |
+| Heating system | Radiators or underfloor |
+| Outdoor / water temperature on the coldest days | Second page. The design point: where the curve starts before it is learned. Example for Rome: 0 °C / 55 °C with radiators, 35 °C underfloor |
+| Maximum water temperature | Second page. Hard limit: 65 °C proposed for radiators, 45 °C underfloor. Check what your floor allows |
 
 The integration checks that the gateway publishes on `PREFIX/state` before creating the entry.
 
@@ -147,8 +149,8 @@ From here you can turn self-tuning on or off and reset the curve, the heat-up an
 
 | Option | Default | Notes |
 |---|---|---|
-| Minimum flow setpoint | 0 = from boiler | Lowest flow the boiler accepts (OpenTherm ID 49) |
-| Maximum flow setpoint | 65 °C (underfloor 45) | Hard limit, also when the boiler reports a higher minimum. Only the minimum in OTGateway's own settings can push a command above it |
+| Minimum water temperature | 0 = from boiler | Lowest flow the boiler accepts (OpenTherm ID 49) |
+| Maximum water temperature | 65 °C (underfloor 45) | Hard limit, also when the boiler reports a higher minimum. Only the minimum in OTGateway's own settings can push a command above it |
 | Low-load cycling | on | |
 | Low-load cycle period | 45 min | Length of one on+off cycle |
 | Minimum burner on time / minimum pause | 12 / 10 min | Respected in every mode |

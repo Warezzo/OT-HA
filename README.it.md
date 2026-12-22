@@ -63,12 +63,14 @@ Il funzionamento interno è descritto in [docs/architecture.md](docs/architectur
 - **Manuale:** copia `custom_components/otgateway_thermostat` in `config/custom_components/` e riavvia.
 
 Poi vai in **Impostazioni → Dispositivi e servizi → Aggiungi integrazione → OTGateway Smart Thermostat** e inserisci:
-- il prefisso MQTT della scheda;
+- il prefisso dispositivo della scheda (lo trovi nelle impostazioni MQTT della pagina web di OTGateway);
 - il sensore della stanza;
 - la temperatura esterna;
-- il tipo di terminali (radiatori o pavimento);
-- nella seconda pagina, il punto di progetto della curva, ad esempio per Roma 0 °C esterni e 55 °C di mandata con radiatori, 35 °C col pavimento. È solo il punto di partenza: la curva poi viene appresa;
-- la mandata massima, che è un limite rigido: vengono proposti 65 °C per i radiatori e 45 °C per il pavimento. Verifica quanto ammette il tuo pavimento.
+- il tipo di impianto (radiatori o pavimento);
+- nella seconda pagina, la temperatura esterna e quella dell'acqua nei giorni più freddi (il punto di progetto della curva), ad esempio per Roma 0 °C esterni e 55 °C di mandata con radiatori, 35 °C col pavimento. È solo il punto di partenza: la curva poi viene appresa;
+- la temperatura massima dell'acqua, che è un limite rigido: vengono proposti 65 °C per i radiatori e 45 °C per il pavimento. Verifica quanto ammette il tuo pavimento.
+
+Ogni campo ha una descrizione breve e un **❓** che ne apre una più lunga. Se non conosci i valori della seconda pagina, lascia quelli proposti.
 
 ## Opzioni
 
@@ -85,7 +87,7 @@ Dal pulsante **Configura** trovi cinque sezioni:
 
    Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva, le velocità di riscaldamento e raffreddamento e l'adattamento alla caldaia (soglia, mandata minima e sovratemperatura di bassa potenza, ad esempio dopo aver sostituito la caldaia).
 1. **Caldaia e regolazione:**
-   - mandata minima (0 = letta dalla caldaia) e massima (limite rigido, anche se la caldaia comunica un minimo più alto; solo il minimo impostato in OTGateway può superarlo);
+   - temperatura minima dell'acqua (0 = letta dalla caldaia) e massima (limite rigido, anche se la caldaia comunica un minimo più alto; solo il minimo impostato in OTGateway può superarlo);
    - cicli a basso carico, con periodo, accensione minima e pausa minima;
    - guadagno e tempo integrale della correzione ambiente;
    - spinta massima in riscaldamento rapido (0 la disattiva, la correzione ambiente resta) e orizzonte di previsione;

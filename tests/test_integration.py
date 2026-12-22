@@ -11,6 +11,7 @@ from homeassistant import config_entries
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import HomeAssistant
 from homeassistant.data_entry_flow import FlowResultType
+from homeassistant.helpers.translation import async_get_translations
 from homeassistant.util import dt as dt_util
 from pytest_homeassistant_custom_component.common import (
     MockConfigEntry,
@@ -21,6 +22,7 @@ from custom_components.otgateway_thermostat.const import (
     DOMAIN,
     FEEDBACK_RESEND_S,
     ROOM_SENSOR_STALE_S,
+    default_value,
 )
 
 PREFIX = "otgateway_abc123"
@@ -161,6 +163,38 @@ async def test_config_flow(hass: HomeAssistant, mqtt_mock) -> None:
     assert result["type"] is FlowResultType.CREATE_ENTRY
     assert result["data"] == {**user, **curve}
     assert result["result"].minor_version == 2
+
+
+async def test_forms_give_the_tags_of_the_field_help(hass: HomeAssistant, mqtt_mock) -> None:
+    """The translations hold only the texts of the "❓" help: a form without the tags would show {help}."""
+    await _setup(hass, mqtt_mock)
+    flow = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
+    with patch("custom_components.otgateway_thermostat.config_flow._probe_gateway", return_value=True):
+        curve = await hass.config_entries.flow.async_configure(
+            flow["flow_id"], {**{k: DATA[k] for k in ("indoor_sensor", "outdoor_sensor", "emitter")}, "prefix": "other"}
+        )
+    assert curve["step_id"] == "curve"
+
+    entry = hass.config_entries.async_entries(DOMAIN)[0]
+    options = await hass.config_entries.options.async_init(entry.entry_id)
+    control = await hass.config_entries.options.async_configure(options["flow_id"], {"next_step_id": "control"})
+    values = {key.schema: default_value(key.schema, "underfloor") for key in control["data_schema"].schema}
+    changed = await hass.config_entries.options.async_configure(
+        options["flow_id"], {**values, "outdoor_sensor": "sensor.outdoor", "emitter": "underfloor"}
+    )
+    assert changed["errors"] == {"base": "emitter_changed"}
+
+    for language in ("en", "it"):
+        for flow_type, step in (("config", flow), ("config", curve), ("options", control), ("options", changed)):
+            texts = await async_get_translations(hass, language, flow_type, {DOMAIN})
+            prefix = f"component.{DOMAIN}.{flow_type}.step.{step['step_id']}.data_description."
+            fields = [key.schema for key in step["data_schema"].schema]
+            helped = 0
+            for field in fields:
+                text = texts.get(prefix + field, "").format(**step["description_placeholders"])
+                helped += "<details><summary>" in text
+                assert text.count("<details>") == text.count("</summary>") == text.count("</details>"), (field, text)
+            assert helped == (len(fields) if flow_type == "config" else 5)
 
 
 async def test_options_menu_sections(hass: HomeAssistant, mqtt_mock) -> None:
