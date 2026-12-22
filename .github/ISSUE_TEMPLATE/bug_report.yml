@@ -25,4 +25,4 @@ body:
     id: diagnostics
     attributes:
       label: Diagnostics
-      description: Attach the diagnostics file (integration page → ⋮ → Download diagnostics) and, if possible, debug logs.
+      description: Attach the diagnostics file (integration page → ⋮ → Download diagnostics) and, if possible, debug logs. Issues are public. People, presence and credentials are left out of the file, but read it and the logs before attaching them.

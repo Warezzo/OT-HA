@@ -1,6 +1,13 @@
 {
   "domain": "otgateway_thermostat",
   "name": "OTGateway Smart Thermostat",
+  "after_dependencies": [
+    "input_boolean",
+    "person",
+    "schedule",
+    "sun",
+    "zone"
+  ],
   "codeowners": [
     "@Warezzo"
   ],

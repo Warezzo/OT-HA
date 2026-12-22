@@ -34,6 +34,7 @@ class OTGSensorDescription(SensorEntityDescription):
     value_fn: Callable[[SmartThermostat], Any]
     exists_fn: Callable[[SmartThermostat], bool] = lambda _t: True
     attrs_fn: Callable[[SmartThermostat], dict[str, Any]] | None = None
+    live: bool = False  # follows every gateway state, not only the control steps
 
 
 def _out(attr: str, digits: int = 1) -> Callable[[SmartThermostat], Any]:
@@ -211,12 +212,14 @@ SENSORS: tuple[OTGSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfPower.KILO_WATT,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda t: t.power_kw,
+        live=True,
     ),
     OTGSensorDescription(
         key="starts_last_hour",
         translation_key="starts_last_hour",
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda t: t.starts_last_hour,
+        live=True,
     ),
     OTGSensorDescription(
         key="delta_t",
@@ -224,6 +227,7 @@ SENSORS: tuple[OTGSensorDescription, ...] = (
         native_unit_of_measurement=UnitOfTemperature.CELSIUS,
         state_class=SensorStateClass.MEASUREMENT,
         value_fn=lambda t: t.delta_t,
+        live=True,
     ),
 )
 
@@ -253,6 +257,7 @@ class OTGSensor(OTGThermostatEntity, SensorEntity):
     def __init__(self, thermostat: SmartThermostat, description: OTGSensorDescription) -> None:
         super().__init__(thermostat, description.key)
         self.entity_description = description
+        self._live = description.live
 
     @property
     def native_value(self) -> Any:

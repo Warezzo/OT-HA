@@ -67,7 +67,7 @@ Each feature has its own on/off switch, and every value can be changed.
 | Feature | What it does |
 |---|---|
 | Sensors | Target reason, effective target, flow setpoint and requested flow, room trend and prediction, duty cycle, estimated boiler power (kW), burner starts in the last hour, flow–return ΔT, learned parameters |
-| Diagnostics | Downloadable file with the gateway data, the controller state and the planner state |
+| Diagnostics | Downloadable file with the gateway data, the controller state and the planner state. People, presence and credentials are left out |
 | Safe stop | When Home Assistant stops in an orderly way, the gateway is left heating on the plain curve value |
 
 ## How it works
@@ -121,7 +121,8 @@ Go to **Settings → Devices & services → Add integration → OTGateway Smart 
 | Room temperature sensor | The reference room |
 | Outdoor temperature | A sensor or `weather.forecast_home` |
 | Heat emitters | Radiators or underfloor |
-| Design outdoor / design flow temperature | Only the starting point of the curve, which is then learned. Example for Rome: 0 °C / 55 °C |
+| Design outdoor / design flow temperature | Second page. Only the starting point of the curve, which is then learned. Example for Rome: 0 °C / 55 °C with radiators, 35 °C underfloor |
+| Maximum flow setpoint | Second page. Hard limit: 65 °C proposed for radiators, 45 °C underfloor. Check what your floor allows |
 
 The integration checks that the gateway publishes on `PREFIX/state` before creating the entry.
 
@@ -147,13 +148,13 @@ From here you can turn self-tuning on or off and reset the curve, the heat-up an
 | Option | Default | Notes |
 |---|---|---|
 | Minimum flow setpoint | 0 = from boiler | Lowest flow the boiler accepts (OpenTherm ID 49) |
-| Maximum flow setpoint | 65 °C | |
+| Maximum flow setpoint | 65 °C (underfloor 45) | Hard limit, also when the boiler reports a higher minimum. Only the minimum in OTGateway's own settings can push a command above it |
 | Low-load cycling | on | |
 | Low-load cycle period | 45 min | Length of one on+off cycle |
 | Minimum burner on time / minimum pause | 12 / 10 min | Respected in every mode |
 | Room correction gain | 4 | °C of flow per °C of room error |
 | Integral time | 120 min | |
-| Maximum warm-up boost | 20 °C | 0 disables the boost |
+| Maximum warm-up boost | 20 °C (underfloor 5) | 0 disables the boost; the room correction keeps working |
 | Prediction horizon | 0 = auto | Auto is 30 min for radiators, 90 min for underfloor |
 | Modulation sensor name | `modulation_level` | Last part of `PREFIX/sensors/NAME` |
 | Boiler min / max power | 2.5 / 20 kW | Only used for the kW estimate |
@@ -167,7 +168,7 @@ Comfort 21 °C (inside the schedule), eco 19 °C (outside), sleep 18 °C, away 1
 | Option | Default | Notes |
 |---|---|---|
 | Use a schedule | off | |
-| Schedule entity | — | A **Schedule** helper (needed for pre-heat), or any on/off entity |
+| Schedule entity | — | A **Schedule** helper (needed for pre-heat), or any on/off entity. If it is missing for more than 5 minutes, eco applies and a warning appears in Repairs |
 | Manual changes last until the next schedule change | on | |
 | Otherwise, manual changes last | 4 h | 0 = until changed again |
 | Pre-heat (optimum start) | off | |
@@ -205,7 +206,7 @@ The **Curve learning** sensor shows the current state (*learning*, or what it is
 - 20 % from how small the residual correction is.
 
 **Storage**
-- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral, the heat-up rates, the house time constant and since when the house has been empty. It is written at most every 10 minutes, at shutdown and right before every Home Assistant backup, so backups always contain the latest values.
+- **Learned data:** `/config/.storage/otgateway_thermostat.ENTRY_ID`, a JSON file managed by Home Assistant. It holds the curve, the minimum-flow raise, the integral, the heat-up rates, the house time constant, the last room reading and since when the house has been empty. It is written at most every 10 minutes, at shutdown and right before every Home Assistant backup, so backups always contain the latest values.
 - **Thermostat state:** mode, manual target and any active override are restored from the climate entity state.
 - **Settings:** in the config entry (`/config/.storage/core.config_entries`).
 - **Removal:** removing the integration deletes the learned data.
@@ -280,7 +281,8 @@ Notes for other boilers are welcome as pull requests.
 - **"No OTGateway data received"**: check the prefix, MQTT in the gateway and the broker, and that `PREFIX/state` contains JSON. MQTT Explorer helps.
 - **Power always 0 kW**: the boiler does not report modulation, or the sensor has a different name. Check `PREFIX/sensors/` in MQTT.
 - **Many burner starts per hour**: make sure low-load cycling is on, then increase the cycle period or the minimum on time.
-- **Diagnostics**: integration page → ⋮ → *Download diagnostics*. Attach the file to issues.
+- **Nothing is sent just after a start**: without a room reading or the schedule the first command waits for up to 5 minutes.
+- **Diagnostics**: integration page → ⋮ → *Download diagnostics*. People, presence and credentials are left out, but read the file again before attaching it to a public issue.
 - **Debug logs**:
 
   ```yaml

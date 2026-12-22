@@ -14,6 +14,7 @@ class OTGThermostatEntity(Entity):
 
     _attr_has_entity_name = True
     _attr_should_poll = False
+    _live = False  # also updated by every gateway state, not only by control steps
 
     def __init__(self, thermostat: SmartThermostat, key: str) -> None:
         self.thermostat = thermostat
@@ -28,4 +29,4 @@ class OTGThermostatEntity(Entity):
 
     async def async_added_to_hass(self) -> None:
         await super().async_added_to_hass()
-        self.async_on_remove(self.thermostat.add_listener(self.async_write_ha_state))
+        self.async_on_remove(self.thermostat.add_listener(self.async_write_ha_state, self._live))

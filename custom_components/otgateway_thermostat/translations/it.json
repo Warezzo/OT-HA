@@ -8,20 +8,31 @@
           "prefix": "Prefisso MQTT di OTGateway",
           "indoor_sensor": "Sensore temperatura ambiente",
           "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
-          "emitter": "Terminali di impianto",
-          "design_outdoor_temp": "Temperatura esterna di progetto",
-          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto"
+          "emitter": "Terminali di impianto"
         },
         "data_description": {
           "prefix": "Il campo 'Prefisso' della pagina MQTT della scheda (di default otgateway_ seguito dal chip ID).",
-          "outdoor_sensor": "Un sensore esterno oppure l'entità meteo (es. weather.forecast_home).",
+          "outdoor_sensor": "Un sensore esterno oppure l'entità meteo (es. weather.forecast_home)."
+        }
+      },
+      "curve": {
+        "title": "Curva di partenza",
+        "description": "Il punto di partenza della curva climatica, che poi viene appresa, e la temperatura massima di mandata. I valori proposti sono adatti ai terminali scelti.",
+        "data": {
+          "design_outdoor_temp": "Temperatura esterna di progetto",
+          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto",
+          "max_flow_temp": "Temperatura massima di mandata"
+        },
+        "data_description": {
           "design_outdoor_temp": "Temperatura esterna più fredda di progetto (Roma ≈ 0 °C). È solo il punto di partenza: la curva viene appresa.",
-          "design_flow_temp": "Mandata necessaria per tenere 20 °C a quella temperatura esterna (radiatori ≈ 55-60 °C)."
+          "design_flow_temp": "Mandata necessaria per tenere 20 °C con quella temperatura esterna (radiatori ≈ 55-60 °C, pavimento ≈ 35 °C).",
+          "max_flow_temp": "L'integrazione non la supera mai. Radiatori ≈ 55-65 °C, pavimento ≈ 35-45 °C: per il pavimento mantieni anche il termostato di sicurezza dell'impianto."
         }
       }
     },
     "error": {
-      "no_gateway": "Nessun dato OTGateway ricevuto su PREFISSO/state. Controlla il prefisso e che MQTT sia attivo sulla scheda."
+      "no_gateway": "Nessun dato OTGateway ricevuto su PREFISSO/state. Controlla il prefisso e che MQTT sia attivo sulla scheda.",
+      "invalid_prefix": "Il prefisso non può essere vuoto né contenere + o #."
     },
     "abort": {
       "already_configured": "Questa scheda è già configurata.",
@@ -133,7 +144,18 @@
     },
     "error": {
       "schedule_entity_required": "Seleziona l'entità di pianificazione o disattiva le fasce.",
-      "persons_required": "Seleziona almeno una persona o disattiva la presenza."
+      "persons_required": "Seleziona almeno una persona o disattiva la presenza.",
+      "emitter_changed": "Hai cambiato i terminali: mandata di progetto, mandata massima e spinta mostrano ora i valori proposti. Controllali e salva di nuovo."
+    }
+  },
+  "issues": {
+    "schedule_missing": {
+      "title": "Pianificazione non disponibile",
+      "description": "La pianificazione `{entity}` non è disponibile da alcuni minuti, quindi il termostato mantiene la temperatura eco. Controlla che esista ancora oppure scegline un'altra nelle opzioni dell'integrazione (Fasce orarie e preriscaldamento)."
+    },
+    "flow_limits": {
+      "title": "Mandata minima sopra la massima",
+      "description": "La mandata minima ({min} °C, dalla caldaia, dalla scheda o dalle opzioni) è più alta della massima impostata nelle opzioni ({max} °C). Il termostato chiede al massimo {max} °C. Se il minimo è impostato nella scheda, vale comunque il limite della scheda: controlla entrambi i valori."
     }
   },
   "selector": {
@@ -256,7 +278,8 @@
           "room_not_stable": "In attesa – stanza non stabile",
           "settling": "In attesa – stanza in assestamento",
           "after_target_change": "In attesa – target cambiato da poco",
-          "outdoor_changing": "In attesa – temperatura esterna in rapido cambiamento"
+          "outdoor_changing": "In attesa – temperatura esterna in rapido cambiamento",
+          "boiler_unavailable": "In pausa – caldaia non disponibile"
         }
       },
       "learning_confidence": {

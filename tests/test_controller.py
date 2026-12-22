@@ -105,7 +105,7 @@ def test_learning_keeps_output_continuous():
         out_prev = out
         t += 30
     assert ctrl.state.integral < 5.0
-    assert ctrl.params.samples > 0
+    assert ctrl.params.learned_seconds > 0
 
 
 def test_setpoint_rate_limited():
@@ -490,7 +490,7 @@ def test_no_outdoor_sensor_uses_mild_default_and_does_not_learn():
     expected = c.curve_flow(20.0, ctrl.cfg.design_outdoor_temp + 10.0, ctrl.params, 1.3)
     assert out.curve_flow == pytest.approx(expected)
     assert ctrl.state.learning == c.LearningState.NO_OUTDOOR
-    assert ctrl.params.samples == 0
+    assert ctrl.params.learned_seconds == 0
 
 
 def test_long_wait_after_hot_water_is_not_cycling():
