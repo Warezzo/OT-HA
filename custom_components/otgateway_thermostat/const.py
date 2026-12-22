@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Final
+from typing import Any, Final
 
 DOMAIN: Final = "otgateway_thermostat"
 PLATFORMS: Final = ["climate", "sensor", "button"]
@@ -99,7 +99,28 @@ DEFAULTS: Final = {
     CONF_ARRIVAL_MARGIN: 10.0,
 }
 
+# underfloor works with much cooler water than radiators
+DEFAULTS_UNDERFLOOR: Final = {
+    CONF_DESIGN_FLOW: 35.0,
+    CONF_MAX_FLOW: 45.0,
+    CONF_MAX_BOOST: 5.0,
+}
+
+
+def default_value(key: str, emitter: str | None) -> Any:
+    """Default of an option for this kind of emitter."""
+    if emitter == EMITTER_UNDERFLOOR and key in DEFAULTS_UNDERFLOOR:
+        return DEFAULTS_UNDERFLOOR[key]
+    return DEFAULTS.get(key)
+
+
 CONTROL_INTERVAL_S: Final = 30
+# after a start or reload: wait this long for the room sensor and the schedule
+# before controlling without them; a schedule that disappears later is
+# remembered for the same time
+INPUT_WAIT_S: Final = 300
+# control steps failed in a row before the boiler is left on the plain curve
+MAX_STEP_FAILURES: Final = 3
 STORE_VERSION: Final = 1
 PERSON_STALE_S: Final = 3600
 STORE_SAVE_INTERVAL_S: Final = 600
@@ -110,4 +131,3 @@ OUTDOOR_SENSOR_STALE_S: Final = 3 * 3600
 # minimum flow used until the boiler reports its own (OpenTherm ID 49)
 FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120
-SIGNAL_UPDATE: Final = f"{DOMAIN}_update_{{}}"

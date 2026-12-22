@@ -6,7 +6,7 @@ Thanks for helping. Reports from boilers other than the Riello Residence HM are 
 
 Open an issue with:
 - your boiler model and OTGateway firmware version;
-- the **diagnostics** file (integration page → ⋮ → *Download diagnostics*);
+- the **diagnostics** file (integration page → ⋮ → *Download diagnostics*). People, presence and credentials are left out, but issues are public: read the file before attaching it;
 - debug logs if possible (`custom_components.otgateway_thermostat: debug`);
 - what you expected and what happened, with times.
 

@@ -48,9 +48,9 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from enum import StrEnum
-from typing import Optional
+from typing import Any, Optional
 
 
 class ControlMode(StrEnum):
@@ -75,6 +75,7 @@ class LearningState(StrEnum):
     NO_ROOM_SENSOR = "no_room_sensor"
     NO_OUTDOOR = "no_outdoor"
     HOT_WATER = "hot_water"
+    BOILER_UNAVAILABLE = "boiler_unavailable"  # fault, or gateway/boiler not connected
     ROOM_NOT_STABLE = "room_not_stable"
     SETTLING = "settling"
     AFTER_TARGET_CHANGE = "after_target_change"
@@ -107,7 +108,8 @@ class ControllerConfig:
     integral_band: float = 1.0  # integrate only when |error| is below this
     warm_up_start: float = 0.1  # predicted error where the warm-up boost starts
     warm_up_full: float = 0.6  # predicted error where the boost is complete
-    max_boost: float = 20.0  # max °C added on top of the curve by the correction
+    max_boost: float = 20.0  # max °C added on top of the curve by the warm-up boost
+    max_correction: float = 20.0  # max °C the room correction (P + I) moves the flow from the curve
     # the boost rises at once but falls by at most max_boost over this many
     # prediction horizons while the room is below target (no relapse after landing)
     warm_up_release_horizons: float = 4.0
@@ -182,7 +184,6 @@ class LearnedParams:
 
     gain: float
     offset: float = 0.0
-    samples: int = 0
     # extra °C above the minimum flow used during low-load on phases
     low_load_raise: float = 0.0
     # extra °C above the minimum flow below which low load is used; above 0 the
@@ -200,6 +201,22 @@ class LearnedParams:
     GAIN_MAX = 10.0
     OFFSET_MIN = -12.0
     OFFSET_MAX = 12.0
+
+    @classmethod
+    def from_stored(cls, data: dict[str, Any]) -> LearnedParams:
+        """Parameters read from disk; raises TypeError or ValueError if they cannot be used."""
+        # "samples" was a counter nobody read (up to 0.6)
+        params = cls(**{k: v for k, v in data.items() if k != "samples"})
+        optional = ("outdoor_min", "outdoor_max", "last_learned")
+        for f in fields(cls):
+            value = getattr(params, f.name)
+            if value is None and f.name in optional:
+                continue
+            # a NaN is written to disk as null: used as it is, it would break every control step
+            if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+                raise ValueError(f"{f.name} is not a number: {value!r}")
+        params.clamp()
+        return params
 
     def clamp(self) -> None:
         self.gain = min(max(self.gain, self.GAIN_MIN), self.GAIN_MAX)
@@ -224,6 +241,7 @@ class ControlInput:
     min_flow_temp: Optional[float] = None  # from the boiler (ID 49): replaces the configured value
     max_flow_temp: Optional[float] = None
     fault: bool = False  # boiler fault active
+    heat_available: bool = True  # False: fault, or gateway/boiler not connected (nothing to learn from)
 
 
 @dataclass
@@ -421,24 +439,32 @@ class HeatingController:
         high = self.cfg.max_flow_temp
         if inp.max_flow_temp is not None and inp.max_flow_temp > low:
             high = min(high, inp.max_flow_temp)
-        return low, max(high, low)
+        # the configured maximum is a hard limit: a higher minimum reported by
+        # the boiler (or a wrong value) must not push the flow above it
+        return min(low, high), high
 
     def _correction(self, p_term: float, integral: float, boost: float) -> float:
         """°C added to the curve.
 
         P + I can be negative (flow below the curve when the room is above or
         climbing towards the target).  The warm-up boost only raises it: it is a
-        floor while active, never when it is zero.
+        floor while active, never when it is zero.  P + I has its own limit, so
+        a small (or no) boost does not take the room correction away.
         """
-        correction = p_term + integral
-        if boost > 0:
-            correction = max(correction, boost)
-        return max(-self.cfg.max_boost, min(self.cfg.max_boost, correction))
+        limit = self.cfg.max_correction
+        correction = max(-limit, min(limit, p_term + integral))
+        return max(correction, boost) if boost > 0 else correction
 
     def _set_heating(self, on: bool, now: float) -> None:
-        if on != self.state.heating_on:
-            self.state.heating_on = on
-            self.state.heating_changed_at = now
+        st = self.state
+        if on != st.heating_on:
+            st.heating_on = on
+            st.heating_changed_at = now
+            if on:
+                # the flame seen before the pause says nothing about this run: a
+                # burner slow to relight is not a burner that stopped by itself
+                st.phase_flame_seen = False
+                st.phase_flame_lost = False
 
     def _can_switch(self, on: bool, now: float) -> bool:
         """Respect minimum on/off times."""
@@ -588,8 +614,8 @@ class HeatingController:
         lower = room if cfg.low_load_enabled else floor
         closing = abs(error) > 0.3 and ((error > 0 and delta >= error) or (error < 0 and delta <= error))
         saturated = (
-            error > 0 and (output >= high or correction >= cfg.max_boost)
-        ) or (error < 0 and (output <= lower or correction <= -cfg.max_boost))
+            error > 0 and (output >= high or correction >= cfg.max_correction or 0 < cfg.max_boost <= boost)
+        ) or (error < 0 and (output <= lower or correction <= -cfg.max_correction))
         if (
             dt > 0
             and abs(error) < cfg.integral_band
@@ -597,6 +623,7 @@ class HeatingController:
             and not saturated
             and not st.blocked
             and not inp.dhw_active
+            and inp.heat_available
         ):
             st.integral += cfg.kp * error * dt / (cfg.integral_time_min * 60.0)
             st.integral = max(-cfg.integral_limit, min(cfg.integral_limit, st.integral))
@@ -1045,6 +1072,12 @@ class HeatingController:
             st.win_start = None
             st.win_learned = False
             return
+        if not inp.heat_available:
+            st.learning = LearningState.BOILER_UNAVAILABLE
+            st.stable_since = None
+            st.win_start = None
+            st.win_learned = False
+            return
         if inp.dhw_active:
             # the window pauses during hot water
             st.learning = LearningState.HOT_WATER
@@ -1092,7 +1125,6 @@ class HeatingController:
         moved = (self.params.gain - old_gain) * x + (self.params.offset - old_offset)
         st.integral -= moved  # keep the output continuous
         p = self.params
-        p.samples += 1
         p.learned_seconds += seconds
         p.outdoor_min = outdoor if p.outdoor_min is None else min(p.outdoor_min, outdoor)
         p.outdoor_max = outdoor if p.outdoor_max is None else max(p.outdoor_max, outdoor)

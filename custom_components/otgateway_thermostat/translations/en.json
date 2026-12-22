@@ -8,20 +8,31 @@
           "prefix": "OTGateway MQTT prefix",
           "indoor_sensor": "Room temperature sensor",
           "outdoor_sensor": "Outdoor temperature (sensor or weather)",
-          "emitter": "Heat emitters",
-          "design_outdoor_temp": "Design outdoor temperature",
-          "design_flow_temp": "Flow temperature at design conditions"
+          "emitter": "Heat emitters"
         },
         "data_description": {
           "prefix": "The 'Prefix' field of the gateway MQTT page (default otgateway_ followed by the chip ID).",
-          "outdoor_sensor": "An outdoor sensor or the weather entity (e.g. weather.forecast_home).",
+          "outdoor_sensor": "An outdoor sensor or the weather entity (e.g. weather.forecast_home)."
+        }
+      },
+      "curve": {
+        "title": "Starting curve",
+        "description": "The starting point of the heating curve, which is then learned, and the maximum flow temperature. The proposed values fit the chosen emitters.",
+        "data": {
+          "design_outdoor_temp": "Design outdoor temperature",
+          "design_flow_temp": "Flow temperature at design conditions",
+          "max_flow_temp": "Maximum flow temperature"
+        },
+        "data_description": {
           "design_outdoor_temp": "Coldest outdoor temperature the system is designed for (Rome ≈ 0 °C). Only the starting point: the curve is learned.",
-          "design_flow_temp": "Flow temperature needed to keep 20 °C at that outdoor temperature (radiators ≈ 55-60 °C)."
+          "design_flow_temp": "Flow temperature needed to keep 20 °C at that outdoor temperature (radiators ≈ 55-60 °C, underfloor ≈ 35 °C).",
+          "max_flow_temp": "Never exceeded by this integration. Radiators ≈ 55-65 °C, underfloor ≈ 35-45 °C: for underfloor also keep the limiting thermostat of the system."
         }
       }
     },
     "error": {
-      "no_gateway": "No OTGateway data received on PREFIX/state. Check the prefix and that MQTT is enabled on the gateway."
+      "no_gateway": "No OTGateway data received on PREFIX/state. Check the prefix and that MQTT is enabled on the gateway.",
+      "invalid_prefix": "The prefix cannot be empty or contain + or #."
     },
     "abort": {
       "already_configured": "This gateway is already configured.",
@@ -133,7 +144,18 @@
     },
     "error": {
       "schedule_entity_required": "Select the schedule entity or disable the schedule.",
-      "persons_required": "Select at least one person or disable presence."
+      "persons_required": "Select at least one person or disable presence.",
+      "emitter_changed": "The emitters changed: design flow, maximum flow and warm-up boost now show the values proposed for them. Check them and save again."
+    }
+  },
+  "issues": {
+    "schedule_missing": {
+      "title": "Schedule not available",
+      "description": "The schedule `{entity}` has not been available for some minutes, so the thermostat holds the eco temperature. Check that it still exists, or choose another one in the integration options (Schedule and pre-heat)."
+    },
+    "flow_limits": {
+      "title": "Minimum flow above the maximum",
+      "description": "The minimum flow temperature ({min} °C, from the boiler, the gateway or the options) is higher than the maximum set in the options ({max} °C). The thermostat asks for at most {max} °C. If the minimum is set in the gateway, the gateway limit still applies: check both values."
     }
   },
   "selector": {
@@ -256,7 +278,8 @@
           "room_not_stable": "Waiting – room not stable",
           "settling": "Waiting – room settling",
           "after_target_change": "Waiting – recent target change",
-          "outdoor_changing": "Waiting – outdoor temperature changing fast"
+          "outdoor_changing": "Waiting – outdoor temperature changing fast",
+          "boiler_unavailable": "Paused – boiler not available"
         }
       },
       "learning_confidence": {

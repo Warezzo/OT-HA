@@ -146,15 +146,21 @@ async def test_config_flow(hass: HomeAssistant, mqtt_mock) -> None:
     result = await hass.config_entries.flow.async_init(DOMAIN, context={"source": config_entries.SOURCE_USER})
     assert result["type"] is FlowResultType.FORM
 
+    user = {k: DATA[k] for k in ("prefix", "indoor_sensor", "outdoor_sensor", "emitter")}
+    curve = {"design_outdoor_temp": 0.0, "design_flow_temp": 55.0, "max_flow_temp": 60.0}
+
     with patch("custom_components.otgateway_thermostat.config_flow._probe_gateway", return_value=False):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], {**DATA, "prefix": "wrong"})
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], {**user, "prefix": "wrong"})
     assert result["errors"] == {"prefix": "no_gateway"}
 
     with patch("custom_components.otgateway_thermostat.config_flow._probe_gateway", return_value=True), \
          patch("custom_components.otgateway_thermostat.async_setup_entry", return_value=True):
-        result = await hass.config_entries.flow.async_configure(result["flow_id"], DATA)
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], user)
+        assert result["type"] is FlowResultType.FORM and result["step_id"] == "curve"
+        result = await hass.config_entries.flow.async_configure(result["flow_id"], curve)
     assert result["type"] is FlowResultType.CREATE_ENTRY
-    assert result["data"]["prefix"] == PREFIX
+    assert result["data"] == {**user, **curve}
+    assert result["result"].minor_version == 2
 
 
 async def test_options_menu_sections(hass: HomeAssistant, mqtt_mock) -> None:

@@ -46,7 +46,7 @@ Ogni funzione ha il suo interruttore e tutti i valori sono modificabili.
 
 **Monitoraggio**
 
-Sensori di motivo del target, target effettivo, mandata richiesta e inviata, andamento e temperatura prevista della stanza, duty cycle, potenza stimata in kW, accensioni nell'ultima ora, ΔT mandata-ritorno e parametri appresi. C'è anche un file di diagnostica scaricabile. Quando Home Assistant si arresta in modo ordinato, la scheda resta accesa sul valore della curva.
+Sensori di motivo del target, target effettivo, mandata richiesta e inviata, andamento e temperatura prevista della stanza, duty cycle, potenza stimata in kW, accensioni nell'ultima ora, ΔT mandata-ritorno e parametri appresi. C'è anche un file di diagnostica scaricabile, senza persone, presenza e credenziali (rileggilo comunque prima di allegarlo a una segnalazione pubblica). Quando Home Assistant si arresta in modo ordinato, la scheda resta accesa sul valore della curva.
 
 Il funzionamento interno è descritto in [docs/architecture.md](docs/architecture.md) (in inglese).
 
@@ -67,7 +67,8 @@ Poi vai in **Impostazioni → Dispositivi e servizi → Aggiungi integrazione �
 - il sensore della stanza;
 - la temperatura esterna;
 - il tipo di terminali (radiatori o pavimento);
-- il punto di progetto della curva, ad esempio 0 °C esterni e 55 °C di mandata per Roma. È solo il punto di partenza: la curva poi viene appresa.
+- nella seconda pagina, il punto di progetto della curva, ad esempio per Roma 0 °C esterni e 55 °C di mandata con radiatori, 35 °C col pavimento. È solo il punto di partenza: la curva poi viene appresa;
+- la mandata massima, che è un limite rigido: vengono proposti 65 °C per i radiatori e 45 °C per il pavimento. Verifica quanto ammette il tuo pavimento.
 
 ## Opzioni
 
@@ -84,14 +85,14 @@ Dal pulsante **Configura** trovi cinque sezioni:
 
    Da qui puoi attivare o disattivare l'autotaratura e azzerare separatamente la curva, le velocità di riscaldamento e raffreddamento e l'adattamento alla caldaia (soglia, mandata minima e sovratemperatura di bassa potenza, ad esempio dopo aver sostituito la caldaia).
 1. **Caldaia e regolazione:**
-   - mandata minima (0 = letta dalla caldaia) e massima;
+   - mandata minima (0 = letta dalla caldaia) e massima (limite rigido, anche se la caldaia comunica un minimo più alto; solo il minimo impostato in OTGateway può superarlo);
    - cicli a basso carico, con periodo, accensione minima e pausa minima;
    - guadagno e tempo integrale della correzione ambiente;
-   - spinta massima in riscaldamento rapido e orizzonte di previsione;
+   - spinta massima in riscaldamento rapido (0 la disattiva, la correzione ambiente resta) e orizzonte di previsione;
    - nome del sensore di modulazione, potenza minima e massima della caldaia.
 2. **Temperature:** comfort 21, eco 19, notte 18, fuori casa 16 °C.
 3. **Fasce orarie e preriscaldamento:**
-   - interruttore e entità di pianificazione;
+   - interruttore e entità di pianificazione (se manca per più di 5 minuti vale la temperatura eco e compare un avviso in Riparazioni);
    - durata delle modifiche manuali (fino al prossimo cambio di fascia, oppure per N ore);
    - interruttore del preriscaldamento, anticipo massimo (180 min), margine (10 min) e velocità di riscaldamento iniziale (1 °C/h).
 4. **Presenza e arrivo:**
@@ -110,7 +111,7 @@ Le descrizioni complete con tutti i valori predefiniti sono nel [README in ingle
 Il sensore **Apprendimento curva** mostra lo stato attuale e ha tutto il riepilogo negli attributi. **Affidabilità curva appresa** riassume in percentuale: 50 % ore apprese, 30 % ampiezza delle temperature esterne viste, 20 % correzione residua.
 
 **Dove sono i dati**
-- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale, velocità di riscaldamento, costante di tempo della casa e da quando la casa è vuota. Viene scritto al massimo ogni 10 minuti, allo spegnimento e subito prima di ogni backup di Home Assistant, così il backup contiene sempre i valori più recenti.
+- **Dati appresi:** `/config/.storage/otgateway_thermostat.ID_VOCE`, un file JSON di Home Assistant. Contiene curva, rialzo della mandata minima, integrale, velocità di riscaldamento, costante di tempo della casa, ultima lettura della stanza e da quando la casa è vuota. Viene scritto al massimo ogni 10 minuti, allo spegnimento e subito prima di ogni backup di Home Assistant, così il backup contiene sempre i valori più recenti.
 - **Stato del termostato:** modalità, target manuale ed eventuale modifica temporanea vengono ripristinati dallo stato dell'entità climate.
 - **Impostazioni:** nella voce di configurazione dell'integrazione.
 - **Rimozione:** rimuovendo l'integrazione vengono cancellati anche i dati appresi.

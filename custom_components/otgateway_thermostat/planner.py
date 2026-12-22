@@ -528,16 +528,23 @@ class PresenceSnapshot:
     nearest_km: Optional[float] = None
 
 
+def anyone_home(persons: dict[str, PersonTracker]) -> Optional[bool]:
+    """None = unknown.  The house is empty only when everybody is known to be away.
+
+    Somebody unknown (phone offline, entity unavailable) counts as home.
+    """
+    states = [p.home for p in persons.values()]
+    if any(states):
+        return True
+    return None if not states or None in states else False
+
+
 def presence_snapshot(
     persons: dict[str, PersonTracker], empty_since: Optional[datetime], cfg: PlannerConfig
 ) -> PresenceSnapshot:
-    states = [p.home for p in persons.values()]
-    if any(s for s in states):
-        return PresenceSnapshot(anyone_home=True)
-    if not states or any(s is None for s in states):
-        # somebody unknown (phone offline, entity unavailable) counts as home:
-        # the house is empty only when everybody is known to be away
-        return PresenceSnapshot(anyone_home=None)
+    home = anyone_home(persons)
+    if home is not False:
+        return PresenceSnapshot(anyone_home=home)
     etas = []
     distances = []
     for p in persons.values():
@@ -641,10 +648,12 @@ def resolve(
 
     # ---- what would apply if somebody is home
     if hvac == "auto":
-        if cfg.schedule_enabled and schedule.on is not None:
+        if cfg.schedule_enabled:
             if schedule.on:
                 home_target, reason = cfg.comfort_temp, TargetReason.SCHEDULE_COMFORT
             else:
+                # also when the schedule entity is missing (on is None): eco is
+                # safe, the last manual temperature could be anything
                 home_target, reason = cfg.eco_temp, TargetReason.SCHEDULE_ECO
                 if cfg.preheat_enabled and schedule.next_event is not None and room is not None:
                     hours = model.hours_needed(cfg.comfort_temp - room, outdoor, cfg.default_heat_rate)

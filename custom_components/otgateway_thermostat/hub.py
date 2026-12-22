@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import json
 import logging
+import math
 import time
 from collections.abc import Callable
 from typing import Any, Optional
@@ -35,10 +36,12 @@ def _get(data: dict[str, Any], *path: str) -> Any:
 
 
 def _float(value: Any) -> Optional[float]:
+    """A finite number, or None (JSON payloads may carry NaN or Infinity)."""
     try:
-        return None if value is None else float(value)
-    except (TypeError, ValueError):
+        number = None if value is None else float(value)
+    except (TypeError, ValueError, OverflowError):
         return None
+    return number if number is not None and math.isfinite(number) else None
 
 
 class OTGatewayHub:
@@ -52,7 +55,6 @@ class OTGatewayHub:
         self.settings: dict[str, Any] = {}
         self.sensors: dict[str, dict[str, Any]] = {}
         self.online: Optional[bool] = None
-        self.last_message: Optional[float] = None
         self._unsubs: list[CALLBACK_TYPE] = []
         self._listeners: list[Callable[[str], None]] = []
 
@@ -62,7 +64,6 @@ class OTGatewayHub:
 
     # ------------------------------------------------------------- lifecycle
     async def async_start(self) -> None:
-        await mqtt.async_wait_for_mqtt_client(self.hass)
         p = self.prefix
         self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/status", self._on_status))
         self._unsubs.append(await mqtt.async_subscribe(self.hass, f"{p}/state", self._on_state))
@@ -103,7 +104,6 @@ class OTGatewayHub:
 
     @callback
     def _seen(self, msg: ReceiveMessage) -> None:
-        self.last_message = time.monotonic()
         if not msg.retain and self.online is None:
             self.online = True
 
@@ -114,9 +114,7 @@ class OTGatewayHub:
         self.online = payload == "online"
         if self.online and was_online is not True:
             # the gateway came back: make sure it gets our commands again
-            self._sent_at = -1e9
-            self._sent_enabled = None
-            self._sent_target = None
+            self.forget_sent()
         self._notify("status")
 
     @callback
@@ -139,8 +137,11 @@ class OTGatewayHub:
             return
         name = msg.topic.rsplit("/", 1)[-1]
         self._seen(msg)
+        # only the modulation is used: the other sensors do not wake the entities
+        changed = name == self.modulation_sensor and data != self.sensors.get(name)
         self.sensors[name] = data
-        self._notify("sensor")
+        if changed:
+            self._notify("sensor")
 
     # ------------------------------------------------------------ properties
     @property
@@ -148,17 +149,15 @@ class OTGatewayHub:
         return bool(self.state)
 
     @property
-    def boiler_connected(self) -> bool:
-        return bool(_get(self.state, "slave", "connected"))
+    def heat_available(self) -> bool:
+        """False while heat cannot come: gateway offline, boiler not connected or in fault."""
+        connected = _get(self.state, "slave", "connected")  # None: not reported
+        return self.online is not False and connected is not False and not self.fault
 
     @property
     def flame(self) -> Optional[bool]:
         value = _get(self.state, "slave", "flame")
         return None if value is None else bool(value)
-
-    @property
-    def heating_active(self) -> bool:
-        return bool(_get(self.state, "slave", "heating", "active"))
 
     @property
     def dhw_active(self) -> bool:
@@ -175,14 +174,6 @@ class OTGatewayHub:
     @property
     def return_temp(self) -> Optional[float]:
         return _float(_get(self.state, "master", "heating", "returnTemp"))
-
-    @property
-    def setpoint_temp(self) -> Optional[float]:
-        return _float(_get(self.state, "master", "heating", "setpointTemp"))
-
-    @property
-    def outdoor_temp(self) -> Optional[float]:
-        return _float(_get(self.state, "master", "heating", "outdoorTemp"))
 
     @property
     def boiler_min_flow(self) -> Optional[float]:
@@ -234,12 +225,6 @@ class OTGatewayHub:
         _LOGGER.debug("OTGateway %s/settings/set <- %s", self.prefix, payload)
         await mqtt.async_publish(self.hass, f"{self.prefix}/settings/set", payload, qos=1, retain=False)
 
-    async def async_take_control(self) -> None:
-        """Disable the gateway regulators so that the target is the flow setpoint."""
-        await self.async_publish_settings(
-            {"equitherm": {"enabled": False}, "pid": {"enabled": False}, "heating": {"turbo": False}}
-        )
-
     def clamp_target(self, value: float) -> float:
         """The gateway resets the target to 40 °C if it is outside its limits."""
         low = self.settings_min_flow
@@ -249,6 +234,13 @@ class OTGatewayHub:
         if high is not None and (low is None or high > low):
             value = min(value, high)
         return value
+
+    @callback
+    def forget_sent(self) -> None:
+        """Send the next command even if it equals the last one."""
+        self._sent_at = -1e9
+        self._sent_enabled = None
+        self._sent_target = None
 
     async def async_apply(self, enabled: bool, target: float) -> bool:
         """Send heating enable + flow target only when something changed.
@@ -280,6 +272,8 @@ class OTGatewayHub:
 
         payload: dict[str, Any] = {"heating": {"enabled": enabled, "target": target}}
         if self.regulators_enabled:
+            # the target is the flow setpoint only with the gateway regulators off
+            _LOGGER.info("Disabling OTGateway equitherm/PID: this integration drives the flow setpoint")
             payload["equitherm"] = {"enabled": False}
             payload["pid"] = {"enabled": False}
             payload["heating"]["turbo"] = False

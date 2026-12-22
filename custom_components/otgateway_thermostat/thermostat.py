@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
+import math
 import time
 from collections import deque
 from collections.abc import Callable
@@ -16,19 +17,24 @@ from homeassistant.const import (
     ATTR_LATITUDE,
     ATTR_LONGITUDE,
     ATTR_TEMPERATURE,
+    ATTR_UNIT_OF_MEASUREMENT,
     EVENT_HOMEASSISTANT_STOP,
     STATE_HOME,
     STATE_ON,
     STATE_UNAVAILABLE,
     STATE_UNKNOWN,
+    UnitOfTemperature,
 )
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, State, callback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import (
     async_track_state_change_event,
     async_track_time_interval,
 )
 from homeassistant.helpers.storage import Store
 from homeassistant.util import dt as dt_util
+from homeassistant.util.unit_conversion import TemperatureConverter
 
 from .const import (
     CONF_ARRIVAL_ENABLED,
@@ -72,16 +78,18 @@ from .const import (
     CONF_SCHEDULE_ENTITY,
     CONF_TI,
     CONTROL_INTERVAL_S,
-    DEFAULTS,
     DOMAIN,
     EMITTER_EXPONENT,
     EMITTER_UNDERFLOOR,
     FALLBACK_MIN_FLOW,
+    INPUT_WAIT_S,
+    MAX_STEP_FAILURES,
     OUTDOOR_SENSOR_STALE_S,
     PERSON_STALE_S,
     ROOM_SENSOR_STALE_S,
     STORE_SAVE_INTERVAL_S,
     STORE_VERSION,
+    default_value,
 )
 from .controller import (
     ControlInput,
@@ -105,6 +113,7 @@ from .planner import (
     ScheduleState,
     TargetReason,
     WarmUpTracker,
+    anyone_home,
     haversine_km,
     override_until,
     presence_snapshot,
@@ -131,7 +140,7 @@ def entry_value(entry: ConfigEntry, key: str) -> Any:
         return entry.options[key]
     if key in entry.data:
         return entry.data[key]
-    return DEFAULTS.get(key)
+    return default_value(key, entry_value(entry, CONF_EMITTER) if key != CONF_EMITTER else None)
 
 
 def build_config(entry: ConfigEntry) -> ControllerConfig:
@@ -232,9 +241,17 @@ class SmartThermostat:
         self._room_seen: Optional[datetime] = None  # when the room sensor last gave a reading
         self.outdoor_temp: Optional[float] = None
         self.output: Optional[ControlOutput] = None
-        self.started = False
+        # set before a reload that is not a stop: the new instance takes over at once
+        self.reloading = False
+        self._stopping = False
+        self._started_at: Optional[float] = None
+        self._failures = 0  # control steps failed in a row
+        self._last_schedule: Optional[ScheduleState] = None  # last known, and when it was read
+        self._schedule_seen = 0.0
+        self._issues: set[str] = set()
 
         self._listeners: list[Callable[[], None]] = []
+        self._live_listeners: list[Callable[[], None]] = []
         self._unsubs: list[CALLBACK_TYPE] = []
         self._last_save = time.monotonic()
         self._saved: Optional[dict[str, Any]] = None
@@ -245,7 +262,6 @@ class SmartThermostat:
         # be missed, and the burner pausing after it taken for low-load cycling
         self._dhw_since_step = False
         self._last_step = 0.0
-        self._took_control = False
         self._boiler_min_seen: Optional[float] = None
         self._lock = asyncio.Lock()
 
@@ -272,10 +288,9 @@ class SmartThermostat:
         if stored:
             if isinstance(stored.get("params"), dict):
                 try:
-                    self.controller.params = LearnedParams(**stored["params"])
-                    self.controller.params.clamp()
-                except TypeError:
-                    _LOGGER.warning("Ignoring stored parameters with an unknown format")
+                    self.controller.params = LearnedParams.from_stored(stored["params"])
+                except (TypeError, ValueError) as err:
+                    _LOGGER.warning("Ignoring stored parameters that cannot be used: %s", err)
                 else:
                     # stores from 0.5.x have no threshold (classic low load) and a
                     # floor raise of up to 20 °C: clamp it to the current limit
@@ -284,13 +299,13 @@ class SmartThermostat:
                     p.low_load_threshold = min(p.low_load_threshold, self.cfg.low_load_max_threshold)
                     p.low_load_run_overshoot = min(p.low_load_run_overshoot, self.cfg.low_load_max_run_overshoot)
             integral = stored.get("integral")
-            if isinstance(integral, (int, float)):
+            if _finite(integral) is not None:
                 limit = self.cfg.integral_limit
                 self.controller.state.integral = max(-limit, min(limit, float(integral)))
             self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
             self.cooling_model = CoolingModel.from_dict(stored.get("cooling"))
-            if isinstance(stored.get("boiler_min_flow"), (int, float)):
-                self._boiler_min_seen = float(stored["boiler_min_flow"])
+            self._boiler_min_seen = _finite(stored.get("boiler_min_flow"))
+            self._restore_room(stored.get("room"))
             if isinstance(stored.get("empty_since"), str) and self._persons:
                 empty_since = dt_util.parse_datetime(stored["empty_since"])
                 if empty_since is not None and empty_since.tzinfo is not None:
@@ -310,21 +325,29 @@ class SmartThermostat:
             async_track_time_interval(self.hass, self._on_interval, timedelta(seconds=CONTROL_INTERVAL_S))
         )
         self._unsubs.append(self.hass.bus.async_listen_once(EVENT_HOMEASSISTANT_STOP, self._on_ha_stop))
+        self._started_at = time.monotonic()
         self._read_sensors()
         self._read_presence()
-        self.started = True
 
     async def async_stop(self, fallback: bool = True) -> None:
         for unsub in self._unsubs:
             unsub()
         self._unsubs.clear()
-        if fallback:
-            await self._async_fallback()
+        await self._async_shut_down(fallback)
         self.hub.async_stop()
-        await self._async_save(force=True)
+        for issue in list(self._issues):
+            self._set_issue(issue, False)
 
     async def _on_ha_stop(self, _event: Event) -> None:
-        await self._async_fallback()
+        await self._async_shut_down(fallback=True)
+
+    async def _async_shut_down(self, fallback: bool) -> None:
+        # a step still running ends first, and none may follow: it would
+        # overwrite the fallback, for example with the pause of a low-load cycle
+        async with self._lock:
+            self._stopping = True
+            if fallback:
+                await self._async_fallback()
         await self._async_save(force=True)
 
     async def _async_fallback(self) -> None:
@@ -341,6 +364,8 @@ class SmartThermostat:
         if outdoor is None:
             outdoor = self.cfg.design_outdoor_temp + 10
         value = curve_flow(target, outdoor, self.controller.params, self.cfg.emitter_exponent)
+        if not math.isfinite(value):
+            value = self.cfg.design_flow_temp
         low, high = self._flow_limits()
         try:
             await self.hub.async_publish_settings(
@@ -351,19 +376,23 @@ class SmartThermostat:
 
     # -------------------------------------------------------------- listeners
     @callback
-    def add_listener(self, listener: Callable[[], None]) -> CALLBACK_TYPE:
+    def add_listener(self, listener: Callable[[], None], live: bool = False) -> CALLBACK_TYPE:
+        """Call ``listener`` after every control step and, if ``live``, on every gateway state too."""
         self._listeners.append(listener)
+        if live:
+            self._live_listeners.append(listener)
 
         @callback
         def remove() -> None:
-            if listener in self._listeners:
-                self._listeners.remove(listener)
+            for listeners in (self._listeners, self._live_listeners):
+                if listener in listeners:
+                    listeners.remove(listener)
 
         return remove
 
     @callback
-    def _notify(self) -> None:
-        for listener in list(self._listeners):
+    def _notify(self, live_only: bool = False) -> None:
+        for listener in list(self._live_listeners if live_only else self._listeners):
             listener()
 
     # ---------------------------------------------------------------- inputs
@@ -378,11 +407,19 @@ class SmartThermostat:
             return None
         if stale_after_s is not None and _age_s(state) > stale_after_s:
             return None
-        value = state.attributes.get(ATTR_TEMPERATURE) if entity_id.startswith("weather.") else state.state
+        if entity_id.startswith("weather."):
+            value, unit = state.attributes.get(ATTR_TEMPERATURE), state.attributes.get("temperature_unit")
+        else:
+            value, unit = state.state, state.attributes.get(ATTR_UNIT_OF_MEASUREMENT)
         try:
-            return float(value)
+            number = float(value)
         except (TypeError, ValueError):
             return None
+        if not math.isfinite(number):
+            return None  # "nan" and "inf" are valid floats, not temperatures
+        if unit in (UnitOfTemperature.FAHRENHEIT, UnitOfTemperature.KELVIN):
+            number = round(TemperatureConverter.convert(number, unit, UnitOfTemperature.CELSIUS), 2)
+        return number
 
     @callback
     def _read_sensors(self) -> None:
@@ -404,20 +441,42 @@ class SmartThermostat:
         # last known value but stops learning (state no_outdoor)
         self.outdoor_temp = self._state_float(self.hass, self.outdoor_entity, OUTDOOR_SENSOR_STALE_S)
 
+    def _restore_room(self, stored: Any) -> None:
+        """Last room reading before a restart, used while it is as fresh as a silent sensor may be.
+
+        A wireless sensor may need minutes to come back: without its last
+        reading the controller would start on the curve alone and light the
+        burner with the room well above an eco target.
+        """
+        if not isinstance(stored, dict) or not isinstance(stored.get("seen"), str):
+            return
+        temp, seen = _finite(stored.get("temp")), dt_util.parse_datetime(stored["seen"])
+        if temp is None or seen is None or seen.tzinfo is None:
+            return
+        now = dt_util.utcnow()
+        if (now - seen).total_seconds() <= ROOM_SENSOR_STALE_S:
+            self.room_temp, self._room_seen = temp, min(seen, now)
+
     def _schedule_state(self) -> ScheduleState:
+        """State of the schedule; ``on`` is None when it has been missing for a while."""
         if not self.schedule_entity:
             return ScheduleState(on=None)
+        now = time.monotonic()
         state = self.hass.states.get(self.schedule_entity)
         if state is None or state.state in (STATE_UNAVAILABLE, STATE_UNKNOWN):
+            if self._last_schedule is not None and now - self._schedule_seen <= INPUT_WAIT_S:
+                return self._last_schedule  # e.g. the helper is being reloaded
             return ScheduleState(on=None)
         next_event = state.attributes.get("next_event")
         if isinstance(next_event, str):
             next_event = dt_util.parse_datetime(next_event)
         if isinstance(next_event, datetime) and next_event.tzinfo is None:
             next_event = dt_util.as_utc(next_event)
-        return ScheduleState(
+        self._schedule_seen = now
+        self._last_schedule = ScheduleState(
             on=state.state == STATE_ON, next_event=next_event if isinstance(next_event, datetime) else None
         )
+        return self._last_schedule
 
     def _home_coordinates(self) -> tuple[float, float]:
         zone = self.hass.states.get("zone.home")
@@ -444,13 +503,12 @@ class SmartThermostat:
                 # any state other than "home" (not_home or another zone) means away
                 if not home and lat is not None and lon is not None and _age_s(state) <= PERSON_STALE_S:
                     try:
-                        distance = haversine_km(float(lat), float(lon), *home_lat_lon)
+                        distance = _finite(haversine_km(float(lat), float(lon), *home_lat_lon))
                     except (TypeError, ValueError):
                         distance = None
             tracker.update(now, home, distance)
 
-        states = [t.home for t in self._persons.values()]
-        anyone = True if any(states) else (False if states and all(s is False for s in states) else None)
+        anyone = anyone_home(self._persons)
         if anyone is False:
             if self._empty_since is None:
                 # still empty after a restart or reload: keep counting from when it emptied
@@ -481,9 +539,9 @@ class SmartThermostat:
             while self._flame_starts and now - self._flame_starts[0] > 3600:
                 self._flame_starts.popleft()
         if what == "status" and self.hub.online:
-            self._took_control = False
             self.hass.async_create_task(self.async_step())
-        self._notify()
+        if what in ("state", "sensor"):
+            self._notify(live_only=True)
 
     async def _on_interval(self, _now: Any) -> None:
         self._read_presence()
@@ -493,11 +551,15 @@ class SmartThermostat:
     async def async_set_hvac_mode(self, mode: str) -> None:
         if mode == HVAC_AUTO and not self.auto_available:
             mode = HVAC_HEAT
+        if self.override is not None or (mode == HVAC_AUTO and self.plan_cfg.schedule_enabled):
+            self.preset = None  # the schedule decides now, or the override the preset set is dropped
         self.hvac_mode = mode
         self.override = None
         await self.async_step()
 
     async def async_set_target(self, target: float) -> None:
+        if _finite(target) is None:
+            raise ServiceValidationError("The temperature must be a number")
         target = round(float(target), 1)
         self.preset = None
         self._apply_manual(target)
@@ -563,10 +625,6 @@ class SmartThermostat:
             "heat_up_rejected": self.heat_model.rejected,
         }
 
-    async def async_remove_data(self) -> None:
-        """Delete the learned data (integration removed)."""
-        await self._store.async_remove()
-
     # ------------------------------------------------------------------ loop
     def _flow_limits(self) -> tuple[float, float]:
         """Flow limits. Never below the boiler minimum, even before the boiler reports it.
@@ -591,11 +649,58 @@ class SmartThermostat:
         for value in (self.hub.boiler_max_flow, self.hub.settings_max_flow):
             if value and value > low:
                 high = min(high, value)
-        return low, high
+        # the maximum in the options is a hard limit (see also HeatingController._limits)
+        self._set_issue("flow_limits", low > high, {"min": f"{low:g}", "max": f"{high:g}"})
+        return min(low, high), high
+
+    @callback
+    def _set_issue(self, key: str, active: bool, placeholders: Optional[dict[str, str]] = None) -> None:
+        """Show or clear a warning in Settings > Repairs."""
+        if active == (key in self._issues):
+            return
+        issue_id = f"{key}_{self.entry.entry_id}"
+        if active:
+            self._issues.add(key)
+            ir.async_create_issue(
+                self.hass, DOMAIN, issue_id, is_fixable=False, severity=ir.IssueSeverity.WARNING,
+                translation_key=key, translation_placeholders=placeholders,
+            )
+        else:
+            self._issues.discard(key)
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
 
     async def async_step(self) -> None:
         async with self._lock:
-            await self._async_step()
+            if self._stopping:
+                return
+            try:
+                await self._async_step()
+            except HomeAssistantError:
+                raise  # MQTT not available: nothing could be sent anyway
+            except Exception:
+                await self._async_step_failed()
+            else:
+                self._failures = 0
+        self._notify()
+
+    async def _async_step_failed(self) -> None:
+        """The controller failed: do not leave the boiler on a command nobody updates."""
+        self._failures += 1
+        if self._failures == 1:
+            _LOGGER.exception("Control step failed")
+        elif self._failures == MAX_STEP_FAILURES:
+            _LOGGER.error("%s control steps failed in a row: heating on the plain curve", self._failures)
+            await self._async_fallback()
+            self.hub.forget_sent()  # the next good step sends its command again
+
+    def _waiting_for_inputs(self) -> bool:
+        """Just started, and the room sensor or the schedule is not there yet."""
+        if self._started_at is None or time.monotonic() - self._started_at > INPUT_WAIT_S:
+            return False
+        if self.hvac_mode == HVAC_OFF:
+            return False
+        needs_schedule = self.hvac_mode == HVAC_AUTO and self.schedule_entity and self.override is None
+        return self.room_temp is None or bool(needs_schedule and self._schedule_state().on is None)
 
     def _plan(self) -> Decision:
         now = dt_util.utcnow()
@@ -620,14 +725,14 @@ class SmartThermostat:
         self._last_step = time.monotonic()
         self._read_sensors()
         self.decision = self._plan()
-        if not self.hub.has_data:
-            self._notify()
+        settled = self._started_at is not None and time.monotonic() - self._started_at > INPUT_WAIT_S
+        self._set_issue(
+            "schedule_missing",
+            settled and bool(self.schedule_entity) and self._schedule_state().on is None,
+            {"entity": self.schedule_entity or ""},
+        )
+        if not self.hub.has_data or self._waiting_for_inputs():
             return
-        if not self._took_control:
-            self._took_control = True
-            if self.hub.regulators_enabled:
-                _LOGGER.info("Disabling OTGateway equitherm/PID: this integration now drives the flow setpoint")
-                await self.hub.async_take_control()
 
         low, high = self._flow_limits()
         target = self.decision.target
@@ -647,11 +752,17 @@ class SmartThermostat:
                 min_flow_temp=low,
                 max_flow_temp=high,
                 fault=self.hub.fault,
+                heat_available=self.hub.heat_available,
             )
         )
         # heat demand, not the burner command: a low-load off phase does not end a warm-up
+        # (without a room reading the episode is dropped: so is a warm-up with the boiler out)
         episode = self._warm_up.update(
-            now_mono, self.room_temp, target, self.outdoor_temp, self.output.heat_demand
+            now_mono,
+            self.room_temp if self.hub.heat_available else None,
+            target,
+            self.outdoor_temp,
+            self.output.heat_demand,
         )
         if episode is not None:
             rate, outdoor = episode
@@ -677,7 +788,6 @@ class SmartThermostat:
             _LOGGER.debug("Cooling episode: %s (%s)", details, "used" if accepted else "outlier")
         await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint)
         await self._async_save()
-        self._notify()
 
     def _daylight(self) -> Optional[bool]:
         """Sun above the horizon (sun.sun), None when unknown."""
@@ -703,13 +813,14 @@ class SmartThermostat:
 
     async def _async_save(self, force: bool = False) -> None:
         data = self._snapshot()
-        if data == self._saved:
-            return
-        if not force and time.monotonic() - self._last_save < STORE_SAVE_INTERVAL_S:
+        if not force and (data == self._saved or time.monotonic() - self._last_save < STORE_SAVE_INTERVAL_S):
             return
         self._last_save = time.monotonic()
         self._saved = data
-        await self._store.async_save(data)
+        # the last room reading goes along but does not cause a write by itself
+        seen = self._room_seen
+        room = {"temp": self.room_temp, "seen": seen.isoformat()} if self.room_temp is not None and seen else None
+        await self._store.async_save({**data, "room": room})
 
     # --------------------------------------------------------------- outputs
     @property
@@ -799,6 +910,13 @@ class SmartThermostat:
             "gateway_sensors": self.hub.sensors,
             "gateway_online": self.hub.online,
         }
+
+
+def _finite(value: Any) -> Optional[float]:
+    """``value`` as a float if it is a finite number, else None."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not math.isfinite(value):
+        return None
+    return float(value)
 
 
 def _age_s(state: State) -> float:

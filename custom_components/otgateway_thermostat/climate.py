@@ -50,6 +50,7 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
     """
 
     _attr_name = None
+    _live = True
     _attr_translation_key = "thermostat"
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
@@ -93,7 +94,9 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
         manual = attrs.get(ATTR_MANUAL_TARGET, attrs.get(ATTR_TEMPERATURE))
         if manual is not None:
             with suppress(TypeError, ValueError):
-                t.manual_target = float(manual)
+                value = float(manual)
+                if self._attr_min_temp <= value <= self._attr_max_temp:  # false for NaN
+                    t.manual_target = value
         if attrs.get(ATTR_OVERRIDE_TARGET) is not None and t.hvac_mode == HVAC_AUTO:
             until = dt_util.parse_datetime(attrs[ATTR_OVERRIDE_UNTIL]) if attrs.get(ATTR_OVERRIDE_UNTIL) else None
             # when it was made decides whether an empty house drops it: keep the
@@ -107,7 +110,9 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
                 created = datetime.min.replace(tzinfo=UTC)
             if until is None or until > dt_util.utcnow():
                 with suppress(TypeError, ValueError):
-                    t.override = Override(float(attrs[ATTR_OVERRIDE_TARGET]), until, created)
+                    value = float(attrs[ATTR_OVERRIDE_TARGET])
+                    if self._attr_min_temp <= value <= self._attr_max_temp:
+                        t.override = Override(value, until, created)
         preset = attrs.get("preset_mode")
         t.preset = preset if preset in PRESET_KEYS else None
 

@@ -27,6 +27,10 @@ controller.step()  ->  heating enabled + flow setpoint
 hub.async_apply()  ->  PREFIX/settings/set {"heating": {"enabled": .., "target": ..}}
 ```
 
+A value that is not a finite number (`nan`, `inf`) counts as missing. If a step fails three times in a row, the gateway is left heating on the plain curve until a step works again.
+
+**Start.** The first command waits for the room sensor, and in auto mode for the schedule, for at most 5 minutes; then control starts without them. The last room reading is stored and used after a restart while it is at most 90 minutes old. Saving the options reloads the integration without any command in between. On an orderly stop the step in progress ends first, then the plain curve value is sent and no other step follows.
+
 ## Planner
 
 ### Priority
@@ -49,6 +53,8 @@ preheat when now ≥ next_event − lead
 Once started, pre-heat holds until `next_event`, and past it until the Schedule helper switches on (at most 5 minutes), so a step in between never drops to eco. Recomputing the start from the current room temperature would otherwise move it past now as soon as the house warms faster than the model, and flip the target between comfort and eco.
 
 `next_event` is the `next_event` attribute of the Schedule helper.
+
+A schedule entity that is missing keeps its last state for 5 minutes. After that the eco temperature applies and a warning appears in Repairs.
 
 The **heat-up rate** is learned from real episodes. Once a band has 3 episodes, episodes below half or above twice its value are treated as outliers and ignored (sun, a fireplace or open windows during the warm-up). Three outliers in a row on the same side mean the house really changed, or the first episodes were the odd ones: the band restarts from their mean, so it cannot lock on a wrong value.
 - an episode starts when the target is at least 1 °C above the room and the room asks for heat (the off phases of low-load cycling count as asking);
@@ -122,14 +128,14 @@ boost      = ramp when it rises, at target, when blocked, or on a burner-limited
              otherwise max(ramp, min(previous − max_boost · dt / (4 · horizon),
                                      max_boost · clamp((target − outdoor) / (design room − design outdoor), 0, 1)))
 I         += kp · error · dt / Ti        only if |error| < 1 °C, the trend is not already closing the gap,
-                                         not blocked, no DHW, and the output is not saturated:
-                                           upward:   curve + correction ≥ max flow, or correction = +max_boost
+                                         not blocked, no DHW, heat available, and the output is not saturated:
+                                           upward:   curve + correction ≥ max flow, or correction = +max_correction,
+                                                     or boost = max_boost
                                            downward: curve + correction ≤ lowest representable heat
                                                      (room temperature with low-load cycling, the floor without),
-                                                     or correction = −max_boost
-correction = P + I                       (can be negative: flow below the curve)
+                                                     or correction = −max_correction
+correction = clamp(P + I, ±max_correction)      20 °C; can be negative: flow below the curve
 if boost > 0: correction = max(correction, boost)
-correction = clamp(correction, ±max_boost)
 requested  = first-order filter (5 min) of curve + correction    (reset on target change)
 ```
 
@@ -166,7 +172,7 @@ Sun is a known bias: on a sunny day a window can pass with I pushed down by sola
 Every step sets a learning state:
 - `learning` when a learning step is taken;
 - `learning_window` while the room is not stable step by step but the last 2-hour window was learned;
-- otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`, `outdoor_changing`.
+- otherwise the reason it is waiting: `disabled`, `heating_off`, `no_room_sensor`, `no_outdoor`, `boiler_unavailable`, `hot_water`, `room_not_stable`, `settling`, `after_target_change`, `outdoor_changing`.
 
 The parameters also record the learned seconds, the outdoor min/max seen while learning and the time of the last learning step.
 
@@ -177,6 +183,10 @@ confidence = 100 · (0.5 · min(learned_h / 24, 1) + 0.3 · min(outdoor_span / 8
 Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season. A 2-hour window moves 0.002 × 240 ≈ 48 % of its mean integral in one step; the 240 compounded steps of the stable path would move about 38 %. Slightly faster, still well below one, so stable.
 
 ### Modulating or low load
+
+Heat is *available* unless the gateway is offline, the boiler is not connected or it reports a fault. While it is not, the integral, the learning and the warm-up measurement wait.
+
+The maximum flow in the options is a hard limit: a higher minimum reported by the boiler is cut to it, with a warning in Repairs. Only the minimum in the gateway's own settings can push a command above it, because the firmware resets a target outside its limits to 40 °C.
 
 The floor is the boiler minimum flow plus the learned `low_load_raise`. The boiler minimum is the option if set (never below the gateway's own minimum, to which every command is clamped), otherwise OpenTherm ID 49, whatever its value (it may be below 40 °C). While ID 49 reads 0 (for example after a gateway reboot), the last known value (persisted) or 40 °C is used, never the lower gateway setting.
 
@@ -228,7 +238,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 |---|---|
 | `PREFIX/status` | `online` / `offline`. When the gateway comes back online the commands are re-sent |
 | `PREFIX/state` | Boiler data: flame, temperatures, min/max flow (ID 48/49), power, fault |
-| `PREFIX/settings` | Gateway settings, used to check that our commands were applied |
+| `PREFIX/settings` | Gateway settings, used to check that our commands were applied and that equitherm and PID are off (if not, the next command also disables them) |
 | `PREFIX/settings/set` | Commands. The target is clamped to the gateway's own min/max, otherwise the firmware resets it to 40 °C |
 | `PREFIX/sensors/NAME` | Modulation level and other configured sensors |
 
@@ -240,6 +250,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 - the integral;
 - the heat-up model;
 - the free-cooling model;
+- the last room reading and its time (saved along with the rest, it does not cause a write by itself);
 - since when the house has been empty (presence), so a restart or reload does not start the away delay over.
 
 It is saved at most every 10 minutes, on shutdown and before every backup (`backup.py`, Home Assistant's pre-backup hook), included in backups, and deleted when the integration is removed. A stored empty-since time is used only if the house is still empty at the first presence reading after start.

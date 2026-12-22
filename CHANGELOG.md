@@ -1,5 +1,36 @@
 # Changelog
 
+## Unreleased
+
+### Added
+- **Defaults for underfloor heating.** New underfloor installations start from a 35 °C design flow, a 45 °C maximum and a 5 °C warm-up boost, instead of the radiator values (55, 65 and 20 °C). The setup asks for the emitters first and then proposes the curve and the maximum flow that fit them; changing the emitters in the options proposes the new values once before saving. Existing installations keep the values they run with.
+- **Warnings in Settings → Repairs** when the schedule entity has been missing for more than 5 minutes, and when the boiler minimum is above the maximum flow set in the options.
+- Learning state `boiler_unavailable`.
+- Temperatures in °F or K are converted.
+
+### Changed
+- **The maximum flow in the options is a hard limit.** A minimum reported by the boiler (OpenTherm ID 49) above that maximum used to win: with a maximum of 45 °C and a reported minimum of 75 °C the command was 75 °C. The maximum now wins. The minimum in OTGateway's own settings still applies to every command, because the firmware resets a target outside its limits to 40 °C.
+- **The warm-up boost no longer limits the room correction.** The proportional and integral correction was also cut to the maximum boost: with 0 the room temperature had no effect, and with 5 °C a curve set 12 °C too low could not be corrected (in the simulation the radiator house stayed 1 °C cold; now it is within 0.2 °C). The correction has its own ±20 °C limit. Nothing changes with the default boost of 20 °C, and very little with 10 °C.
+- **Without its schedule, auto mode holds the eco temperature.** It used the last manual temperature, whatever it was. A schedule that disappears for less than 5 minutes keeps its last state.
+- **Diagnostics leave out people and credentials**: persons, presence, distance and arrival time, and anything in the gateway data that looks like a user, password, key or network address.
+- The gateway regulators are disabled in the same message as the first command, instead of one before it. Gateway messages update only the entities that depend on them.
+
+### Fixed
+- **One value that is not a number stopped the control.** A sensor or gateway value of `nan` or `inf` was taken as a temperature: an outdoor `nan` made every following step fail until a reload, and could be saved with the learned curve. These values now count as missing, and damaged stored parameters are ignored.
+- **A control step that keeps failing no longer leaves the boiler on its last command.** After three failures in a row the gateway is left heating on the plain curve, as at shutdown.
+- **A restart with the room sensor not ready could light the boiler.** With no room reading the controller started on the curve alone, also in the eco period with the room warm. The last reading is now kept across a restart (up to 90 minutes old), and without one the first command waits up to 5 minutes for the room sensor and the schedule.
+- **Saving the options lit the boiler for a moment.** The reload sent the shutdown command (heating on the curve) before the new instance took over.
+- **MQTT not ready at start needed a manual reload.** Home Assistant now retries by itself.
+- A control step running while Home Assistant stops could overwrite the shutdown command.
+- A burner slow to relight after a pause decided by the controller could count as a boiler that stops by itself.
+- The integral, the learning and the warm-up measurement now wait while the boiler is in fault or not connected.
+- The preset stayed selected after a change of mode had dropped it.
+- An MQTT prefix with the wildcards `+` or `#` is refused at setup.
+
+### Internal
+- GitHub Actions pinned to commits, with monthly updates proposed by Dependabot.
+- Unused code removed.
+
 ## 0.6.1 – Room sensor dropouts no longer light the boiler
 
 ### Fixed

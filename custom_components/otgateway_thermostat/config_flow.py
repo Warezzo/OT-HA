@@ -61,10 +61,12 @@ from .const import (
     CONF_SCHEDULE_ENTITY,
     CONF_TI,
     DEFAULTS,
+    DEFAULTS_UNDERFLOOR,
     DOMAIN,
     EMITTER_RADIATORS,
     EMITTER_UNDERFLOOR,
     OPTIONAL_ENTITY_KEYS,
+    default_value,
 )
 
 PROBE_TIMEOUT_S = 8
@@ -125,6 +127,10 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
     """Set up an OTGateway Smart Thermostat."""
 
     VERSION = 1
+    MINOR_VERSION = 2
+
+    def __init__(self) -> None:
+        self._data: dict[str, Any] = {}
 
     async def async_step_user(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
         errors: dict[str, str] = {}
@@ -133,13 +139,16 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
 
         if user_input is not None:
             prefix = user_input[CONF_PREFIX].strip().strip("/")
-            await self.async_set_unique_id(prefix)
-            self._abort_if_unique_id_configured()
-            if not await _probe_gateway(self.hass, prefix):
-                errors[CONF_PREFIX] = "no_gateway"
+            if not prefix or any(c in prefix for c in "+#\0"):
+                # MQTT wildcards: every topic would match, and no command could be sent
+                errors[CONF_PREFIX] = "invalid_prefix"
             else:
-                data = {**user_input, CONF_PREFIX: prefix}
-                return self.async_create_entry(title=f"OTGateway {prefix}", data=data)
+                await self.async_set_unique_id(prefix)
+                self._abort_if_unique_id_configured()
+                if await _probe_gateway(self.hass, prefix):
+                    self._data = {**user_input, CONF_PREFIX: prefix}
+                    return await self.async_step_curve()
+                errors[CONF_PREFIX] = "no_gateway"
 
         schema = vol.Schema(
             {
@@ -147,13 +156,29 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 vol.Required(CONF_INDOOR_SENSOR): TEMP_SENSOR,
                 vol.Required(CONF_OUTDOOR_SENSOR): OUTDOOR_SENSOR,
                 vol.Required(CONF_EMITTER, default=DEFAULTS[CONF_EMITTER]): EMITTER,
-                vol.Required(CONF_DESIGN_OUTDOOR, default=DEFAULTS[CONF_DESIGN_OUTDOOR]): _num(-30, 15, 0.5, "°C"),
-                vol.Required(CONF_DESIGN_FLOW, default=DEFAULTS[CONF_DESIGN_FLOW]): _num(25, 80, 1, "°C"),
             }
         )
         return self.async_show_form(
             step_id="user", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
         )
+
+    async def async_step_curve(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
+        """Starting curve and maximum flow, with defaults that fit the emitters."""
+        if user_input is not None:
+            data = {**self._data, **user_input}
+            return self.async_create_entry(title=f"OTGateway {data[CONF_PREFIX]}", data=data)
+        emitter = self._data[CONF_EMITTER]
+        schema = vol.Schema(
+            {
+                vol.Required(key, default=default_value(key, emitter)): number
+                for key, number in (
+                    (CONF_DESIGN_OUTDOOR, _num(-30, 15, 0.5, "°C")),
+                    (CONF_DESIGN_FLOW, _num(25, 80, 1, "°C")),
+                    (CONF_MAX_FLOW, _num(30, 85, 1, "°C")),
+                )
+            }
+        )
+        return self.async_show_form(step_id="curve", data_schema=schema)
 
     @staticmethod
     @callback
@@ -164,9 +189,12 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
 class OTGThermostatOptionsFlow(OptionsFlow):
     """Options in sections: every feature has its own on/off flag and values."""
 
+    _emitter_shown: str | None = None  # new emitter whose defaults the form has already proposed
+
     def _current(self, key: str) -> Any:
         entry = self.config_entry
-        return entry.options.get(key, entry.data.get(key, DEFAULTS.get(key)))
+        emitter = entry.options.get(CONF_EMITTER, entry.data.get(CONF_EMITTER))
+        return entry.options.get(key, entry.data.get(key, default_value(key, emitter)))
 
     def _form(self, step_id: str, schema: vol.Schema, errors: dict[str, str] | None = None) -> ConfigFlowResult:
         suggested = {k.schema: self._current(k.schema) for k in schema.schema}
@@ -299,6 +327,16 @@ class OTGThermostatOptionsFlow(OptionsFlow):
             }
         )
         if user_input is not None:
+            emitter = user_input[CONF_EMITTER]
+            if emitter not in (self._current(CONF_EMITTER), self._emitter_shown):
+                # other emitters need other flow temperatures: propose them before saving
+                self._emitter_shown = emitter
+                proposed = {**user_input, **{key: default_value(key, emitter) for key in DEFAULTS_UNDERFLOOR}}
+                return self.async_show_form(
+                    step_id="control",
+                    data_schema=self.add_suggested_values_to_schema(schema, proposed),
+                    errors={"base": "emitter_changed"},
+                )
             return self._save(user_input, schema)
         return self._form("control", schema)
 
