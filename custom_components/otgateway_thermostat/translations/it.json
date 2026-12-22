@@ -2,41 +2,43 @@
   "config": {
     "step": {
       "user": {
-        "title": "OTGateway Smart Thermostat",
-        "description": "Si collega a OTGateway (firmware Laxilef) via MQTT. Curva e PID della scheda verranno disattivati: il setpoint di mandata lo gestisce questa integrazione.",
+        "title": "Collegamento e sensori",
+        "description": "**Passo 1 di 2.** Collega il termostato alla scheda OTGateway che comanda la caldaia. Da qui in poi è questa integrazione a decidere quanto scaldare l'acqua: le funzioni Equitherm e PID della scheda vengono spente in automatico.\n\nTocca il **❓** sotto un campo per avere più dettagli.",
         "data": {
-          "prefix": "Prefisso MQTT di OTGateway",
-          "indoor_sensor": "Sensore temperatura ambiente",
-          "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
-          "emitter": "Terminali di impianto"
+          "prefix": "Prefisso dispositivo di OTGateway",
+          "indoor_sensor": "Temperatura della stanza",
+          "outdoor_sensor": "Temperatura esterna",
+          "emitter": "Tipo di impianto"
         },
         "data_description": {
-          "prefix": "Il campo 'Prefisso' della pagina MQTT della scheda (di default otgateway_ seguito dal chip ID).",
-          "outdoor_sensor": "Un sensore esterno oppure l'entità meteo (es. weather.forecast_home)."
+          "prefix": "Il nome con cui la scheda si presenta su MQTT. Va copiato identico dalla scheda.{help}Dove lo trovo?{answer}Apri la pagina web di OTGateway, vai nelle impostazioni MQTT e copia il campo «Prefisso dispositivo» (non «Prefisso discovery di HomeAssistant»), rispettando maiuscole e minuscole. Quando confermi, l'integrazione controlla che la scheda risponda.{end}",
+          "indoor_sensor": "Il termometro della stanza da tenere alla temperatura giusta.{help}Quale scelgo?{answer}Questa stanza decide per tutta la casa: scegline una dove stai spesso, come il soggiorno, e non la cucina o il bagno. Il sensore deve stare lontano da radiatori, sole e correnti d'aria. Se non manda dati per più di 90 minuti viene ignorato e il termostato si regola solo sulla temperatura esterna.{end}",
+          "outdoor_sensor": "Un termometro esterno oppure, se non ce l'hai, il meteo di Home Assistant.{help}A cosa serve?{answer}Con il freddo la casa perde più calore: conoscendo la temperatura esterna, il termostato scalda di più l'acqua prima che la stanza si raffreddi. Un sensore all'ombra, lontano da muri caldi, è la scelta più precisa. Altrimenti scegli l'entità meteo, per esempio weather.forecast_home.{end}",
+          "emitter": "Come arriva il calore nelle stanze: radiatori (termosifoni) o pavimento.{help}Cosa cambia?{answer}Il pavimento usa acqua molto meno calda dei radiatori (circa 35 °C invece di 55 °C) e reagisce più lentamente. Da questa scelta dipendono le temperature dell'acqua proposte e il modo in cui il termostato prevede l'andamento della stanza.{end}"
         }
       },
       "curve": {
-        "title": "Curva di partenza",
-        "description": "Il punto di partenza della curva climatica, che poi viene appresa, e la temperatura massima di mandata. I valori proposti sono adatti ai terminali scelti.",
+        "title": "Temperatura dell'acqua",
+        "description": "**Passo 2 di 2.** Più fa freddo fuori, più deve essere calda l'acqua che la caldaia manda ai radiatori o al pavimento. Questi valori dicono al termostato da dove partire.\n\n**Se non li conosci, lascia quelli proposti:** sono adatti all'impianto che hai scelto. Il termostato poi impara la tua casa e si corregge da solo; la temperatura massima invece resta quella che imposti qui.",
         "data": {
-          "design_outdoor_temp": "Temperatura esterna di progetto",
-          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto",
-          "max_flow_temp": "Temperatura massima di mandata"
+          "design_outdoor_temp": "Temperatura esterna nei giorni più freddi",
+          "design_flow_temp": "Temperatura dell'acqua nei giorni più freddi",
+          "max_flow_temp": "Temperatura massima dell'acqua"
         },
         "data_description": {
-          "design_outdoor_temp": "Temperatura esterna più fredda di progetto (Roma ≈ 0 °C). È solo il punto di partenza: la curva viene appresa.",
-          "design_flow_temp": "Mandata necessaria per tenere 20 °C con quella temperatura esterna (radiatori ≈ 55-60 °C, pavimento ≈ 35 °C).",
-          "max_flow_temp": "L'integrazione non la supera mai. Radiatori ≈ 55-65 °C, pavimento ≈ 35-45 °C: per il pavimento mantieni anche il termostato di sicurezza dell'impianto."
+          "design_outdoor_temp": "Quanto freddo fa da te nelle giornate più rigide di un inverno normale.{help}Che valore metto?{answer}Non il record storico, ma il freddo che torna quasi ogni inverno. I progettisti usano per esempio 5 °C a Palermo, 2 °C a Napoli, 0 °C a Roma, -5 °C a Milano e Bologna, -8 °C a Torino; in montagna si scende ancora. Nei documenti dell'impianto si chiama «temperatura esterna di progetto».{end}",
+          "design_flow_temp": "Quanto deve essere calda l'acqua che esce dalla caldaia per avere 20 °C in casa con quel freddo.{help}Che valore metto?{answer}Con i radiatori di solito 55-60 °C, anche 45-50 °C se la casa è ben isolata; con il pavimento circa 35 °C. Qualche grado di errore non è un problema, perché il termostato lo corregge imparando la casa. Nei documenti dell'impianto si chiama «temperatura di mandata».{end}",
+          "max_flow_temp": "Il termostato non chiede mai acqua più calda di così. Con il pavimento non superare il massimo ammesso dal tuo impianto.{help}Che valore metto?{answer}Con i radiatori 55-65 °C, con il pavimento 35-45 °C. Non metterla sotto la temperatura dell'acqua nei giorni più freddi, altrimenti con il gelo la casa non si scalda abbastanza. Con il pavimento lascia sempre attivo anche il termostato di sicurezza dell'impianto. Unica eccezione al limite: una temperatura minima più alta impostata dentro OTGateway.{end}"
         }
       }
     },
     "error": {
-      "no_gateway": "Nessun dato OTGateway ricevuto su PREFISSO/state. Controlla il prefisso e che MQTT sia attivo sulla scheda.",
+      "no_gateway": "OTGateway non risponde con questo prefisso. Controlla che sia identico al campo «Prefisso dispositivo» della scheda, che la scheda sia accesa e che MQTT sia attivo e collegato allo stesso broker di Home Assistant.",
       "invalid_prefix": "Il prefisso non può essere vuoto né contenere + o #."
     },
     "abort": {
       "already_configured": "Questa scheda è già configurata.",
-      "mqtt_required": "Prima va configurata l'integrazione MQTT."
+      "mqtt_required": "Prima configura l'integrazione MQTT in Home Assistant, poi aggiungi di nuovo questa."
     }
   },
   "options": {
@@ -68,12 +70,12 @@
       "control": {
         "title": "Caldaia e regolazione",
         "data": {
-          "outdoor_sensor": "Temperatura esterna (sensore o meteo)",
-          "emitter": "Terminali di impianto",
-          "design_outdoor_temp": "Temperatura esterna di progetto",
-          "design_flow_temp": "Temperatura di mandata alle condizioni di progetto",
-          "min_flow_temp": "Mandata minima (0 = dalla caldaia)",
-          "max_flow_temp": "Mandata massima",
+          "outdoor_sensor": "Temperatura esterna",
+          "emitter": "Tipo di impianto",
+          "design_outdoor_temp": "Temperatura esterna nei giorni più freddi",
+          "design_flow_temp": "Temperatura dell'acqua nei giorni più freddi",
+          "min_flow_temp": "Temperatura minima dell'acqua (0 = dalla caldaia)",
+          "max_flow_temp": "Temperatura massima dell'acqua",
           "low_load_enabled": "Cicli a basso carico",
           "cycle_period_min": "Periodo ciclo a basso carico",
           "min_on_time_min": "Tempo minimo di accensione",
@@ -87,9 +89,14 @@
           "prediction_horizon_min": "Orizzonte di previsione (0 = automatico)"
         },
         "data_description": {
+          "outdoor_sensor": "Un termometro esterno oppure, se non ce l'hai, il meteo di Home Assistant.{help}A cosa serve?{answer}Con il freddo la casa perde più calore: conoscendo la temperatura esterna, il termostato scalda di più l'acqua prima che la stanza si raffreddi. Un sensore all'ombra, lontano da muri caldi, è la scelta più precisa. Altrimenti scegli l'entità meteo, per esempio weather.forecast_home.{end}",
+          "emitter": "Come arriva il calore nelle stanze: radiatori (termosifoni) o pavimento.{help}Cosa cambia?{answer}Il pavimento usa acqua molto meno calda dei radiatori (circa 35 °C invece di 55 °C) e reagisce più lentamente. Da questa scelta dipendono le temperature dell'acqua proposte e il modo in cui il termostato prevede l'andamento della stanza.{end}",
+          "design_outdoor_temp": "Quanto freddo fa da te nelle giornate più rigide di un inverno normale.{help}Che valore metto?{answer}Non il record storico, ma il freddo che torna quasi ogni inverno. I progettisti usano per esempio 5 °C a Palermo, 2 °C a Napoli, 0 °C a Roma, -5 °C a Milano e Bologna, -8 °C a Torino; in montagna si scende ancora. Nei documenti dell'impianto si chiama «temperatura esterna di progetto». Se la curva è già stata appresa, un nuovo valore la cambia solo dopo «Azzera la curva appresa» in Stato apprendimento.{end}",
+          "design_flow_temp": "Quanto deve essere calda l'acqua che esce dalla caldaia per avere 20 °C in casa con quel freddo.{help}Che valore metto?{answer}Con i radiatori di solito 55-60 °C, anche 45-50 °C se la casa è ben isolata; con il pavimento circa 35 °C. Qualche grado di errore non è un problema, perché il termostato lo corregge imparando la casa. Nei documenti dell'impianto si chiama «temperatura di mandata». Se la curva è già stata appresa, un nuovo valore la cambia solo dopo «Azzera la curva appresa» in Stato apprendimento.{end}",
           "min_flow_temp": "Lascia 0 per usare il minimo della caldaia (es. 40 °C su Riello con P417 di fabbrica).",
-          "modulation_sensor": "Ultima parte del topic PREFISSO/sensors/NOME, es. modulation_level.",
+          "max_flow_temp": "Il termostato non chiede mai acqua più calda di così. Con il pavimento non superare il massimo ammesso dal tuo impianto.{help}Che valore metto?{answer}Con i radiatori 55-65 °C, con il pavimento 35-45 °C. Non metterla sotto la temperatura dell'acqua nei giorni più freddi, altrimenti con il gelo la casa non si scalda abbastanza. Con il pavimento lascia sempre attivo anche il termostato di sicurezza dell'impianto. Unica eccezione al limite: una temperatura minima più alta impostata dentro OTGateway.{end}",
           "cycle_period_min": "Durata di un ciclo acceso+pausa quando la casa chiede meno della potenza minima della caldaia.",
+          "modulation_sensor": "Ultima parte del topic PREFISSO/sensors/NOME, es. modulation_level.",
           "max_boost": "°C aggiunti alla curva quando l'ambiente è molto sotto il target; si riducono avvicinandosi.",
           "prediction_horizon_min": "Quanto avanti viene proiettata la temperatura ambiente dal suo andamento. Automatico: 30 min radiatori, 90 min pavimento."
         }
@@ -145,7 +152,7 @@
     "error": {
       "schedule_entity_required": "Seleziona l'entità di pianificazione o disattiva le fasce.",
       "persons_required": "Seleziona almeno una persona o disattiva la presenza.",
-      "emitter_changed": "Hai cambiato i terminali: mandata di progetto, mandata massima e spinta mostrano ora i valori proposti. Controllali e salva di nuovo."
+      "emitter_changed": "Hai cambiato il tipo di impianto: la temperatura dell'acqua nei giorni più freddi, la temperatura massima dell'acqua e la spinta massima mostrano ora i valori proposti. Controllali e salva di nuovo."
     }
   },
   "issues": {
@@ -161,7 +168,7 @@
   "selector": {
     "emitter": {
       "options": {
-        "radiators": "Radiatori",
+        "radiators": "Radiatori (termosifoni)",
         "underfloor": "Pavimento radiante"
       }
     }

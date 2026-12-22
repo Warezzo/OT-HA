@@ -26,7 +26,7 @@ python tests/simulation.py
 - Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`. `tests/test_closed_loop.py` runs the same simulation on every house and boiler profile with pass/fail limits. Profiles describe kinds of installations, not one house: add a profile when a new kind of system misbehaves, do not tune the existing ones to make a test pass. Known controller limits are strict `xfail`s in `KNOWN_LIMITS` and `_LEARNING_LIMITS`: remove the marker when a change fixes one.
 - When Home Assistant releases a new version, bump `requirements_test.txt`. Raise `requirements_test_min.txt` together with `hacs.json` and the README requirements.
 - Keep writes to the gateway rare: every accepted `settings/set` is a flash write.
-- User-facing strings go in `strings.json`, `translations/en.json` and `translations/it.json`. Do not use angle brackets (hassfest rejects them).
+- User-facing strings go in `strings.json`, `translations/en.json` and `translations/it.json`. Do not use angle brackets (hassfest rejects them). The fields of the setup have a "❓" help that opens a longer explanation: write it as `short description{help}question?{answer}explanation{end}`; the tags come from `HELP_PLACEHOLDERS` in `config_flow.py`.
 
 ## Pull requests
 

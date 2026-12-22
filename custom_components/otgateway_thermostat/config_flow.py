@@ -71,6 +71,16 @@ from .const import (
 
 PROBE_TIMEOUT_S = 8
 
+# Home Assistant has no help icon next to a form field, but it shows the field descriptions
+# as Markdown, where <details> is allowed: a "❓" line that opens a longer explanation.
+# Translations cannot contain HTML (hassfest), so they hold only the texts, as
+# "short description{help}question{answer}explanation{end}", and the tags come from here.
+HELP_PLACEHOLDERS = {
+    "help": "<details><summary>❓ ",
+    "answer": "</summary>",
+    "end": "</details>",
+}
+
 
 def _num(min_v: float, max_v: float, step: float, unit: str | None = None) -> selector.NumberSelector:
     config = selector.NumberSelectorConfig(min=min_v, max=max_v, step=step, mode=selector.NumberSelectorMode.BOX)
@@ -159,7 +169,10 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
             }
         )
         return self.async_show_form(
-            step_id="user", data_schema=self.add_suggested_values_to_schema(schema, user_input), errors=errors
+            step_id="user",
+            data_schema=self.add_suggested_values_to_schema(schema, user_input),
+            errors=errors,
+            description_placeholders=HELP_PLACEHOLDERS,
         )
 
     async def async_step_curve(self, user_input: dict[str, Any] | None = None) -> ConfigFlowResult:
@@ -178,7 +191,9 @@ class OTGThermostatConfigFlow(ConfigFlow, domain=DOMAIN):
                 )
             }
         )
-        return self.async_show_form(step_id="curve", data_schema=schema)
+        return self.async_show_form(
+            step_id="curve", data_schema=schema, description_placeholders=HELP_PLACEHOLDERS
+        )
 
     @staticmethod
     @callback
@@ -200,7 +215,10 @@ class OTGThermostatOptionsFlow(OptionsFlow):
         suggested = {k.schema: self._current(k.schema) for k in schema.schema}
         suggested = {k: v for k, v in suggested.items() if v is not None}
         return self.async_show_form(
-            step_id=step_id, data_schema=self.add_suggested_values_to_schema(schema, suggested), errors=errors or {}
+            step_id=step_id,
+            data_schema=self.add_suggested_values_to_schema(schema, suggested),
+            errors=errors or {},
+            description_placeholders=HELP_PLACEHOLDERS,
         )
 
     def _save(self, user_input: dict[str, Any], schema: vol.Schema) -> ConfigFlowResult:
@@ -336,6 +354,7 @@ class OTGThermostatOptionsFlow(OptionsFlow):
                     step_id="control",
                     data_schema=self.add_suggested_values_to_schema(schema, proposed),
                     errors={"base": "emitter_changed"},
+                    description_placeholders=HELP_PLACEHOLDERS,
                 )
             return self._save(user_input, schema)
         return self._form("control", schema)
