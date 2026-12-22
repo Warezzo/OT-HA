@@ -1,0 +1,666 @@
+{
+ "all_options": {
+  "climate": {
+   "attributes": {
+    "anyone_home": false,
+    "arrival_eta_min": null,
+    "control_mode": "satisfied",
+    "current_temperature": 19.5,
+    "curve_gain": 4.27,
+    "curve_offset": 1.5,
+    "duty": 0.0,
+    "flow_setpoint": 48.0,
+    "friendly_name": "OTGateway Smart Thermostat",
+    "heat_up_rate": 1.09,
+    "hvac_action": "idle",
+    "hvac_modes": [
+     "auto",
+     "heat",
+     "off"
+    ],
+    "low_load_raise": 3.0,
+    "low_load_threshold": 6.0,
+    "manual_target": 20.5,
+    "max_temp": 28.0,
+    "min_temp": 5.0,
+    "outdoor_temperature": 5.0,
+    "override_created": "2026-12-22T19:00:00+00:00",
+    "override_target": 22.5,
+    "override_until": "2026-12-22T22:00:00+00:00",
+    "preheat_start": null,
+    "preset_mode": "none",
+    "preset_modes": [
+     "none",
+     "comfort",
+     "eco",
+     "sleep",
+     "away"
+    ],
+    "requested_flow": 98.8,
+    "room_predicted": 19.5,
+    "room_trend": 0.0,
+    "supported_features": 401,
+    "target_reason": "override",
+    "target_temp_step": 0.1,
+    "temperature": 22.5,
+    "warm_up_boost": 8.0
+   },
+   "state": "auto"
+  },
+  "data": {
+   "design_flow_temp": 52.0,
+   "design_outdoor_temp": -2.0,
+   "emitter": "radiators",
+   "indoor_sensor": "sensor.room",
+   "outdoor_sensor": "sensor.outdoor",
+   "prefix": "otgateway_abc123"
+  },
+  "in_use": {
+   "arrival_enabled": true,
+   "arrival_margin_min": 6.0,
+   "arrival_max_distance_km": 12.0,
+   "arrival_min_speed_kmh": 15.0,
+   "away_delay_min": 20.0,
+   "boiler_max_kw": 24.0,
+   "boiler_min_kw": 3.5,
+   "cycle_period_min": 50.0,
+   "default_heat_rate": 0.7,
+   "design_flow_temp": 41.0,
+   "design_outdoor_temp": -5.0,
+   "emitter": "underfloor",
+   "integral_time_min": 100.0,
+   "kp": 5.0,
+   "learning_enabled": false,
+   "low_load_enabled": false,
+   "max_boost": 8.0,
+   "max_flow_temp": 48.0,
+   "min_flow_temp": 28.0,
+   "min_off_time_min": 11.0,
+   "min_on_time_min": 14.0,
+   "modulation_sensor": "modulation",
+   "override_hours": 3.0,
+   "override_until_next_event": false,
+   "prediction_horizon_min": 40.0,
+   "preheat_enabled": true,
+   "preheat_margin_min": 5.0,
+   "preheat_max_lead_min": 120.0,
+   "presence_enabled": true,
+   "presence_in_heat_mode": true,
+   "preset_away": 15.0,
+   "preset_comfort": 21.5,
+   "preset_eco": 17.0,
+   "preset_sleep": 17.5,
+   "schedule_enabled": true
+  },
+  "minor_version": 2,
+  "options": {
+   "arrival_enabled": true,
+   "arrival_margin_min": 6.0,
+   "arrival_max_distance_km": 12.0,
+   "arrival_min_speed_kmh": 15.0,
+   "away_delay_min": 20.0,
+   "boiler_max_kw": 24.0,
+   "boiler_min_kw": 3.5,
+   "cycle_period_min": 50.0,
+   "default_heat_rate": 0.7,
+   "design_flow_temp": 41.0,
+   "design_outdoor_temp": -5.0,
+   "emitter": "underfloor",
+   "integral_time_min": 100.0,
+   "kp": 5.0,
+   "learning_enabled": false,
+   "low_load_enabled": false,
+   "max_boost": 8.0,
+   "max_flow_temp": 48.0,
+   "min_flow_temp": 28.0,
+   "min_off_time_min": 11.0,
+   "min_on_time_min": 14.0,
+   "modulation_sensor": "modulation",
+   "override_hours": 3.0,
+   "override_until_next_event": false,
+   "persons": [
+    "person.one"
+   ],
+   "prediction_horizon_min": 40.0,
+   "preheat_enabled": true,
+   "preheat_margin_min": 5.0,
+   "preheat_max_lead_min": 120.0,
+   "presence_enabled": true,
+   "presence_in_heat_mode": true,
+   "preset_away": 15.0,
+   "preset_comfort": 21.5,
+   "preset_eco": 17.0,
+   "preset_sleep": 17.5,
+   "schedule_enabled": true,
+   "schedule_entity": "schedule.home"
+  },
+  "saved_at": "2026-12-22T19:00:00+00:00",
+  "store": {
+   "boiler_min_flow": null,
+   "cooling": {
+    "counts": [
+     0,
+     1,
+     0
+    ],
+    "episodes": 1,
+    "last": null,
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     null,
+     0.02,
+     null
+    ],
+    "rejected": 0
+   },
+   "empty_since": "2026-12-22T19:00:00+00:00",
+   "heat_up": {
+    "counts": [
+     2,
+     3,
+     0
+    ],
+    "episodes": 5,
+    "history": [
+     [
+      0.0,
+      2.0,
+      2.5
+     ],
+     [
+      0.0,
+      4.0,
+      4.444444444444445
+     ],
+     [
+      1.0,
+      2.0,
+      1.8181818181818181
+     ],
+     [
+      1.0,
+      3.0,
+      2.5
+     ],
+     [
+      1.0,
+      4.0,
+      4.0
+     ]
+    ],
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     0.8300000000000001,
+     1.0910000000000002,
+     null
+    ],
+    "rejected": 0
+   },
+   "integral": 2.2,
+   "params": {
+    "gain": 4.27,
+    "last_learned": 1790000000.0,
+    "learned_seconds": 30000.0,
+    "low_load_raise": 3.0,
+    "low_load_run_overshoot": 2.0,
+    "low_load_threshold": 6.0,
+    "offset": 1.5,
+    "outdoor_max": 12.0,
+    "outdoor_min": 1.0
+   },
+   "room": {
+    "seen": "2026-12-22T19:00:00+00:00",
+    "temp": 19.5
+   }
+  },
+  "unique_ids": [
+   "saved_arrival_eta",
+   "saved_boiler_power",
+   "saved_climate",
+   "saved_control_mode",
+   "saved_curve_flow",
+   "saved_curve_gain",
+   "saved_curve_offset",
+   "saved_delta_t",
+   "saved_duty",
+   "saved_effective_target",
+   "saved_floor_flow",
+   "saved_flow_setpoint",
+   "saved_heat_up_rate",
+   "saved_house_time_constant",
+   "saved_integral",
+   "saved_learning_confidence",
+   "saved_learning_state",
+   "saved_low_load_raise",
+   "saved_preheat_start",
+   "saved_requested_flow",
+   "saved_reset_learning",
+   "saved_room_predicted",
+   "saved_room_trend",
+   "saved_starts_last_hour",
+   "saved_target_reason"
+  ]
+ },
+ "radiators": {
+  "climate": {
+   "attributes": {
+    "anyone_home": null,
+    "arrival_eta_min": null,
+    "control_mode": "warm_up",
+    "current_temperature": 19.5,
+    "curve_gain": 4.27,
+    "curve_offset": 1.5,
+    "duty": 1.0,
+    "flow_setpoint": 65.0,
+    "friendly_name": "OTGateway Smart Thermostat",
+    "heat_up_rate": 1.09,
+    "hvac_action": "heating",
+    "hvac_modes": [
+     "heat",
+     "off"
+    ],
+    "low_load_raise": 3.0,
+    "low_load_threshold": 6.0,
+    "manual_target": 20.5,
+    "max_temp": 28.0,
+    "min_temp": 5.0,
+    "outdoor_temperature": 5.0,
+    "override_created": null,
+    "override_target": null,
+    "override_until": null,
+    "preheat_start": null,
+    "preset_mode": "none",
+    "preset_modes": [
+     "none",
+     "comfort",
+     "eco",
+     "sleep",
+     "away"
+    ],
+    "requested_flow": 77.2,
+    "room_predicted": 19.5,
+    "room_trend": 0.0,
+    "supported_features": 401,
+    "target_reason": "manual",
+    "target_temp_step": 0.1,
+    "temperature": 20.5,
+    "warm_up_boost": 20.0
+   },
+   "state": "heat"
+  },
+  "data": {
+   "design_flow_temp": 52.0,
+   "design_outdoor_temp": -2.0,
+   "emitter": "radiators",
+   "indoor_sensor": "sensor.room",
+   "outdoor_sensor": "sensor.outdoor",
+   "prefix": "otgateway_abc123"
+  },
+  "in_use": {
+   "arrival_enabled": false,
+   "arrival_margin_min": 10.0,
+   "arrival_max_distance_km": 30.0,
+   "arrival_min_speed_kmh": 10.0,
+   "away_delay_min": 15.0,
+   "boiler_max_kw": 20.0,
+   "boiler_min_kw": 2.5,
+   "cycle_period_min": 45.0,
+   "default_heat_rate": 1.0,
+   "design_flow_temp": 52.0,
+   "design_outdoor_temp": -2.0,
+   "emitter": "radiators",
+   "integral_time_min": 120.0,
+   "kp": 4.0,
+   "learning_enabled": true,
+   "low_load_enabled": true,
+   "max_boost": 20.0,
+   "max_flow_temp": 65.0,
+   "min_flow_temp": 0.0,
+   "min_off_time_min": 10.0,
+   "min_on_time_min": 12.0,
+   "modulation_sensor": "modulation_level",
+   "override_hours": 4.0,
+   "override_until_next_event": true,
+   "prediction_horizon_min": 0.0,
+   "preheat_enabled": false,
+   "preheat_margin_min": 10.0,
+   "preheat_max_lead_min": 180.0,
+   "presence_enabled": false,
+   "presence_in_heat_mode": false,
+   "preset_away": 16.0,
+   "preset_comfort": 21.0,
+   "preset_eco": 19.0,
+   "preset_sleep": 18.0,
+   "schedule_enabled": false
+  },
+  "minor_version": 2,
+  "options": {},
+  "saved_at": "2026-12-22T19:00:00+00:00",
+  "store": {
+   "boiler_min_flow": 40.0,
+   "cooling": {
+    "counts": [
+     0,
+     1,
+     0
+    ],
+    "episodes": 1,
+    "last": null,
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     null,
+     0.02,
+     null
+    ],
+    "rejected": 0
+   },
+   "empty_since": null,
+   "heat_up": {
+    "counts": [
+     2,
+     3,
+     0
+    ],
+    "episodes": 5,
+    "history": [
+     [
+      0.0,
+      2.0,
+      2.5
+     ],
+     [
+      0.0,
+      4.0,
+      4.444444444444445
+     ],
+     [
+      1.0,
+      2.0,
+      1.8181818181818181
+     ],
+     [
+      1.0,
+      3.0,
+      2.5
+     ],
+     [
+      1.0,
+      4.0,
+      4.0
+     ]
+    ],
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     0.8300000000000001,
+     1.0910000000000002,
+     null
+    ],
+    "rejected": 0
+   },
+   "integral": 2.2,
+   "params": {
+    "gain": 4.27,
+    "last_learned": 1790000000.0,
+    "learned_seconds": 30000.0,
+    "low_load_raise": 3.0,
+    "low_load_run_overshoot": 2.0,
+    "low_load_threshold": 6.0,
+    "offset": 1.5,
+    "outdoor_max": 12.0,
+    "outdoor_min": 1.0
+   },
+   "room": {
+    "seen": "2026-12-22T19:00:00+00:00",
+    "temp": 19.5
+   }
+  },
+  "unique_ids": [
+   "saved_boiler_power",
+   "saved_climate",
+   "saved_control_mode",
+   "saved_curve_flow",
+   "saved_curve_gain",
+   "saved_curve_offset",
+   "saved_delta_t",
+   "saved_duty",
+   "saved_effective_target",
+   "saved_floor_flow",
+   "saved_flow_setpoint",
+   "saved_heat_up_rate",
+   "saved_house_time_constant",
+   "saved_integral",
+   "saved_learning_confidence",
+   "saved_learning_state",
+   "saved_low_load_raise",
+   "saved_requested_flow",
+   "saved_reset_learning",
+   "saved_room_predicted",
+   "saved_room_trend",
+   "saved_starts_last_hour",
+   "saved_target_reason"
+  ]
+ },
+ "underfloor": {
+  "climate": {
+   "attributes": {
+    "anyone_home": null,
+    "arrival_eta_min": null,
+    "control_mode": "satisfied",
+    "current_temperature": 19.5,
+    "curve_gain": 4.27,
+    "curve_offset": 1.5,
+    "duty": 0.0,
+    "flow_setpoint": 45.0,
+    "friendly_name": "OTGateway Smart Thermostat",
+    "heat_up_rate": 1.09,
+    "hvac_action": "idle",
+    "hvac_modes": [
+     "heat",
+     "off"
+    ],
+    "low_load_raise": 3.0,
+    "low_load_threshold": 6.0,
+    "manual_target": 18.0,
+    "max_temp": 28.0,
+    "min_temp": 5.0,
+    "outdoor_temperature": 5.0,
+    "override_created": null,
+    "override_target": null,
+    "override_until": null,
+    "preheat_start": null,
+    "preset_mode": "sleep",
+    "preset_modes": [
+     "none",
+     "comfort",
+     "eco",
+     "sleep",
+     "away"
+    ],
+    "requested_flow": 59.7,
+    "room_predicted": 19.5,
+    "room_trend": 0.0,
+    "supported_features": 401,
+    "target_reason": "manual",
+    "target_temp_step": 0.1,
+    "temperature": 18.0,
+    "warm_up_boost": 0.0
+   },
+   "state": "heat"
+  },
+  "data": {
+   "design_flow_temp": 38.0,
+   "design_outdoor_temp": -2.0,
+   "emitter": "underfloor",
+   "indoor_sensor": "sensor.room",
+   "outdoor_sensor": "sensor.outdoor",
+   "prefix": "otgateway_abc123"
+  },
+  "in_use": {
+   "arrival_enabled": false,
+   "arrival_margin_min": 10.0,
+   "arrival_max_distance_km": 30.0,
+   "arrival_min_speed_kmh": 10.0,
+   "away_delay_min": 15.0,
+   "boiler_max_kw": 20.0,
+   "boiler_min_kw": 2.5,
+   "cycle_period_min": 45.0,
+   "default_heat_rate": 1.0,
+   "design_flow_temp": 38.0,
+   "design_outdoor_temp": -2.0,
+   "emitter": "underfloor",
+   "integral_time_min": 120.0,
+   "kp": 4.0,
+   "learning_enabled": true,
+   "low_load_enabled": true,
+   "max_boost": 5.0,
+   "max_flow_temp": 45.0,
+   "min_flow_temp": 0.0,
+   "min_off_time_min": 10.0,
+   "min_on_time_min": 12.0,
+   "modulation_sensor": "modulation_level",
+   "override_hours": 4.0,
+   "override_until_next_event": true,
+   "prediction_horizon_min": 0.0,
+   "preheat_enabled": false,
+   "preheat_margin_min": 10.0,
+   "preheat_max_lead_min": 180.0,
+   "presence_enabled": false,
+   "presence_in_heat_mode": false,
+   "preset_away": 16.0,
+   "preset_comfort": 21.0,
+   "preset_eco": 19.0,
+   "preset_sleep": 18.0,
+   "schedule_enabled": false
+  },
+  "minor_version": 2,
+  "options": {},
+  "saved_at": "2026-12-22T19:00:00+00:00",
+  "store": {
+   "boiler_min_flow": 40.0,
+   "cooling": {
+    "counts": [
+     0,
+     1,
+     0
+    ],
+    "episodes": 1,
+    "last": null,
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     null,
+     0.02,
+     null
+    ],
+    "rejected": 0
+   },
+   "empty_since": null,
+   "heat_up": {
+    "counts": [
+     2,
+     3,
+     0
+    ],
+    "episodes": 5,
+    "history": [
+     [
+      0.0,
+      2.0,
+      2.5
+     ],
+     [
+      0.0,
+      4.0,
+      4.444444444444445
+     ],
+     [
+      1.0,
+      2.0,
+      1.8181818181818181
+     ],
+     [
+      1.0,
+      3.0,
+      2.5
+     ],
+     [
+      1.0,
+      4.0,
+      4.0
+     ]
+    ],
+    "pending": [
+     [],
+     [],
+     []
+    ],
+    "rates": [
+     0.8300000000000001,
+     1.0910000000000002,
+     null
+    ],
+    "rejected": 0
+   },
+   "integral": 2.2,
+   "params": {
+    "gain": 4.27,
+    "last_learned": 1790000000.0,
+    "learned_seconds": 30000.0,
+    "low_load_raise": 3.0,
+    "low_load_run_overshoot": 2.0,
+    "low_load_threshold": 6.0,
+    "offset": 1.5,
+    "outdoor_max": 12.0,
+    "outdoor_min": 1.0
+   },
+   "room": {
+    "seen": "2026-12-22T19:00:00+00:00",
+    "temp": 19.5
+   }
+  },
+  "unique_ids": [
+   "saved_boiler_power",
+   "saved_climate",
+   "saved_control_mode",
+   "saved_curve_flow",
+   "saved_curve_gain",
+   "saved_curve_offset",
+   "saved_delta_t",
+   "saved_duty",
+   "saved_effective_target",
+   "saved_floor_flow",
+   "saved_flow_setpoint",
+   "saved_heat_up_rate",
+   "saved_house_time_constant",
+   "saved_integral",
+   "saved_learning_confidence",
+   "saved_learning_state",
+   "saved_low_load_raise",
+   "saved_requested_flow",
+   "saved_reset_learning",
+   "saved_room_predicted",
+   "saved_room_trend",
+   "saved_starts_last_hour",
+   "saved_target_reason"
+  ]
+ }
+}

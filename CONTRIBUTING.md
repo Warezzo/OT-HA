@@ -24,6 +24,7 @@ python tests/simulation.py
 
 - `controller.py` and `planner.py` must stay free of Home Assistant imports, so they can be unit tested and simulated.
 - Every behaviour change needs a test. For control changes, also compare the closed-loop simulation before and after: `python tests/simulation.py path/to/old/controller.py`. `tests/test_closed_loop.py` runs the same simulation on every house and boiler profile with pass/fail limits. Profiles describe kinds of installations, not one house: add a profile when a new kind of system misbehaves, do not tune the existing ones to make a test pass. Known controller limits are strict `xfail`s in `KNOWN_LIMITS` and `_LEARNING_LIMITS`: remove the marker when a change fixes one.
+- **An update never changes what users have set or what the thermostat has learned.** `tests/test_upgrade.py` loads what the released versions left on disk (`tests/saved_data/`) and fails if an option, a default in use, the learned data, the thermostat mode or an entity is lost or different. If a new default would change existing installations, migrate them so that they keep the old value. Never edit those files to make the test pass.
 - When Home Assistant releases a new version, bump `requirements_test.txt`. Raise `requirements_test_min.txt` together with `hacs.json` and the README requirements.
 - Keep writes to the gateway rare: every accepted `settings/set` is a flash write.
 - User-facing strings go in `strings.json`, `translations/en.json` and `translations/it.json`. Do not use angle brackets (hassfest rejects them). The fields of the setup have a "❓" help that opens a longer explanation: write it as `short description{help}question?{answer}explanation{end}`; the tags come from `HELP_PLACEHOLDERS` in `config_flow.py`.
@@ -36,4 +37,4 @@ python tests/simulation.py
 
 ## Releases
 
-Releases are automatic. Bump `version` in `manifest.json` and add a `## VERSION – Title` section at the top of `CHANGELOG.md`. When that reaches `main` and the checks pass, the workflow creates the tag (`VERSION`, without `v`) and the GitHub release with those notes. HACS and the Marketplace pick up the new version from the release.
+Releases are automatic. Bump `version` in `manifest.json` and add a `## VERSION – Title` section at the top of `CHANGELOG.md`. If the release adds an option or stores something new, then also run `pytest tests/make_saved_data.py` and commit the file it writes. When that reaches `main` and the checks pass, the workflow creates the tag (`VERSION`, without `v`) and the GitHub release with those notes. HACS and the Marketplace pick up the new version from the release.
