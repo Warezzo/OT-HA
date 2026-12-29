@@ -259,7 +259,7 @@ In auto mode:
 
 At the first start the integration **disables OTGateway's equitherm, PID and turbo**. It then sets `heating.enabled` and `heating.target` itself, and re-sends them within about 2 minutes if something else changes them.
 
-If the gateway has a manual "Indoor temp" sensor that reads 0 °C (never set, or after a power cut) or has not moved for 3 hours, the integration sends it the room temperature and keeps it up to date. At 0 °C the gateway frost protection would switch heating on every 10 minutes, and a fixed value would hide a real frost. A value that an automation keeps up to date is left alone.
+If the gateway has a manual "Indoor temp" sensor, keep the OTGateway automation [Report temp to OpenTherm Gateway](https://github.com/Laxilef/OTGateway/blob/master/assets/ha/report_temp_to_otgateway.yaml) enabled: it is the only one that writes it. The sensor reads 0 °C when nobody feeds it, also after a power cut, and the gateway frost protection then switches heating on every 10 minutes. The integration never writes it, and warns in **Settings → Repairs** when it reads 0 °C or has not moved for a day.
 
 - **Move to the climate entity** any automation that switches OTGateway heating or writes its target: use `climate.turn_on` / `turn_off`, `climate.set_temperature`, `climate.set_preset_mode` or `climate.set_hvac_mode: auto`.
 - **Replace presence automations** that set temperatures with the built-in presence and arrival options.

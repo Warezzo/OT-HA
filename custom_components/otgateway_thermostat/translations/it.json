@@ -168,6 +168,10 @@
       "title": "Mandata minima sopra la massima",
       "description": "La mandata minima ({min} °C, dalla caldaia, dalla scheda o dalle opzioni) è più alta della massima impostata nelle opzioni ({max} °C). Il termostato chiede al massimo {max} °C. Se il minimo è impostato nella scheda, vale comunque il limite della scheda: controlla entrambi i valori."
     },
+    "gateway_indoor_not_fed": {
+      "title": "La scheda non riceve la temperatura della stanza",
+      "description": "Il sensore \"Indoor temp\" di OTGateway segna 0 °C, oppure è fermo da un giorno: nessuno lo aggiorna. Con 0 °C l'antigelo della scheda accende il riscaldamento ogni 10 minuti, e il bruciatore può accendersi ogni volta per pochi secondi. Un valore fisso torna a 0 °C al prossimo stacco di corrente e nasconde un gelo vero. Controlla che l'automazione di OTGateway \"Report temp to OpenTherm Gateway\" sia attiva e legga il sensore della tua stanza. Se quel sensore non ti serve, disattivalo nella pagina dei sensori della scheda."
+    },
     "gateway_starts_heating": {
       "title": "La scheda accende il riscaldamento da sola",
       "description": "Nell'ultima ora OTGateway ha acceso più volte il riscaldamento mentre il termostato lo tiene spento, quindi il bruciatore può accendersi ogni volta per pochi secondi. Di solito è la sua protezione antigelo che legge una temperatura sbagliata, spesso 0 °C dopo uno stacco di corrente. Nella pagina web di OTGateway apri le impostazioni dei sensori e controlla quello con funzione \"Temperatura interna\": dagli un valore reale oppure disattivalo. Se è un'automazione ad accendere il riscaldamento della scheda, spostala sul termostato."
