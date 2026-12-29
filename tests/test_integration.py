@@ -128,7 +128,7 @@ async def test_climate_names_work_on_every_home_assistant(hass: HomeAssistant, m
 
     entry = await _setup(hass, mqtt_mock)
     entity = OTGClimate(entry.runtime_data)
-    assert entity._attr_native_temperature_unit == entity.temperature_unit == "°C"
+    assert entity._attr_native_temperature_unit == entity._attr_temperature_unit == "°C"
     assert entity.native_current_temperature == entity.current_temperature == 19.5
     assert entity.native_target_temperature == entity.target_temperature == 20.0
 
