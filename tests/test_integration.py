@@ -18,6 +18,7 @@ from pytest_homeassistant_custom_component.common import (
     async_fire_mqtt_message,
 )
 
+from custom_components.otgateway_thermostat.climate import OTGClimate
 from custom_components.otgateway_thermostat.const import (
     DOMAIN,
     FEEDBACK_RESEND_S,
@@ -116,6 +117,25 @@ async def test_setup_takes_control_and_sends_setpoint(hass: HomeAssistant, mqtt_
     # the gateway reports power min 0 (unknown): the configured 2.5 kW minimum is used, flame at 0 %
     power = hass.states.get("sensor.otgateway_smart_thermostat_estimated_boiler_power")
     assert power is not None and float(power.state) == 2.5
+
+
+async def test_climate_names_work_on_every_home_assistant(hass: HomeAssistant, mqtt_mock, caplog) -> None:
+    """Home Assistant 2026.11 renamed some climate fields: no deprecation warning, same values under both names."""
+    # Home Assistant checks the names when a class is defined, also those inherited: repeat the
+    # check made at import. Versions before 2026.11 have no check, the weekly CI run has it.
+    type("Subclass", (OTGClimate,), {"__module__": OTGClimate.__module__})
+    assert "deprecated" not in caplog.text
+
+    entry = await _setup(hass, mqtt_mock)
+    entity = OTGClimate(entry.runtime_data)
+    assert entity._attr_native_temperature_unit == entity.temperature_unit == "°C"
+    assert entity.native_current_temperature == entity.current_temperature == 19.5
+    assert entity.native_target_temperature == entity.target_temperature == 20.0
+
+    state = hass.states.get("climate.otgateway_smart_thermostat")
+    assert state.attributes["current_temperature"] == 19.5
+    assert state.attributes["temperature"] == 20.0
+    assert "deprecated" not in caplog.text
 
 
 async def test_turn_off_disables_heating(hass: HomeAssistant, mqtt_mock) -> None:
