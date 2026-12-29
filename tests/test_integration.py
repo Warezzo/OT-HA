@@ -366,6 +366,16 @@ async def test_learning_status_page_and_resets(hass: HomeAssistant, mqtt_mock) -
     assert t.heat_model.episodes == 1  # heat-up model kept
 
 
+@pytest.mark.parametrize(("integral", "expected"), [(11.8, "upper limit"), (-11.8, "lower limit"), (3.0, None)])
+async def test_integral_warning_says_which_way(hass: HomeAssistant, mqtt_mock, integral: float, expected) -> None:
+    entry = await _setup(hass, mqtt_mock)
+    entry.runtime_data.controller.state.integral = integral
+    result = await hass.config_entries.options.async_init(entry.entry_id)
+    result = await hass.config_entries.options.async_configure(result["flow_id"], {"next_step_id": "learning"})
+    warning = result["description_placeholders"]["integral_warning"]
+    assert (expected in warning) if expected else warning == ""
+
+
 async def test_reset_boiler_adaptation_is_an_action_not_an_option(hass: HomeAssistant, mqtt_mock) -> None:
     entry = await _setup(hass, mqtt_mock)
     t = entry.runtime_data

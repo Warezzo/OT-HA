@@ -155,7 +155,8 @@
       "emitter_changed": "Hai cambiato il tipo di impianto: la temperatura dell'acqua nei giorni più freddi, la temperatura massima dell'acqua e la spinta massima mostrano ora i valori proposti. Controllali e salva di nuovo."
     },
     "abort": {
-      "integral_warning_on": "⚠️ La correzione ambiente è vicina al limite: la curva è lontana da quello che serve alla casa. Se resta così, alza un po' la mandata di progetto."
+      "integral_warning_low": "⚠️ La correzione ambiente è vicina al limite superiore: la curva dà meno calore di quello che serve ora alla casa. Se resta così per giorni, anche molte ore dopo un cambio di target, alza un po' la temperatura dell'acqua nei giorni più freddi. Il nuovo valore vale solo dopo aver azzerato la curva appresa.",
+      "integral_warning_high": "⚠️ La correzione ambiente è vicina al limite inferiore: la curva dà più calore di quello che serve ora alla casa. Se resta così per giorni, abbassa un po' la temperatura dell'acqua nei giorni più freddi. Il nuovo valore vale solo dopo aver azzerato la curva appresa."
     }
   },
   "issues": {

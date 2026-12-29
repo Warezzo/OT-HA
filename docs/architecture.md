@@ -186,6 +186,8 @@ Each learning step moves the fraction μ = 0.002 of the integral into the curve.
 
 In low load the request becomes a duty cycle through the radiator law (`duty = ((request + low_load_bias − room) / (on_flow − room))^n`). That mapping has an error of its own (boiler overshoot above the on-phase setpoint, minimum times, self-cycling), which the integral absorbs. A 2-hour window with more than 25 % of low-load time, the room stable (mean error within 0.3 °C, no drift) and not burner-limited moves part of its mean integral into `low_load_bias` (k = learning_rate · 0.5 · seconds / 30) and takes the same amount out of the integral, so the request does not jump. Windows that are mostly modulating teach the curve as before. The curve is therefore never bent by the duty mapping.
 
+A **positive** correction means that the house needs more than the curve gives, also when the boiler modulates. So it lives where the current regime uses it: in low load it is added to the duty, otherwise the integral carries it (`bias_in_integral`, part of the integral, within its limit). Low load is entered and left on the request that includes it, and the heat asked for is the same on both sides of the switch. While the boiler modulates the curve learns the whole integral, correction included; the next low-load windows then lower the correction. Without this the flow would drop back to the bare curve on a colder day. A **negative** correction stays in the duty only: it describes cycles that deliver more than the duty law expects, which says nothing about modulation.
+
 ### Modulating or low load
 
 Heat is *available* unless the gateway is offline, the boiler is not connected or it reports a fault. While it is not, the integral, the learning and the warm-up measurement wait.
@@ -251,7 +253,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 `.storage/otgateway_thermostat.ENTRY_ID` holds:
 - the learned curve with its statistics;
 - the low-load floor raise, threshold and run overshoot;
-- the integral;
+- the integral, and how much of it is the cycle correction;
 - the heat-up model;
 - the free-cooling model;
 - the last room reading and its time (saved along with the rest, it does not cause a write by itself);

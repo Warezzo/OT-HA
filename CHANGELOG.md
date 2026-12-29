@@ -1,5 +1,15 @@
 # Changelog
 
+## 0.7.2 – The cycle correction also counts on colder days
+
+### Fixed
+- **The flow could stay at the boiler minimum when the weather turned colder.** 0.7.1 used the learned cycle correction (`low_load_bias`) only for the length of the on/off cycles. When it was positive (the curve gives less than the house needs) and the boiler had to modulate, the correction was missing from the requested flow, and the room could stay a few tenths of a degree below the target until the room correction had grown again. It also delayed the learning of the curve. Now a positive correction moves into the room correction when the boiler starts to modulate, and back into the cycles when it stops: the heat asked for does not change at the switch, and the curve learns it on colder days. A negative correction works as in 0.7.1.
+- **The warning about the room correction near its limit always said to raise the design water temperature.** It now says to raise or to lower it, depending on the side, and that a new value is used only after resetting the learned curve.
+- Without the room sensor, the flow keeps a positive cycle correction.
+
+### Notes
+- No option changes and nothing learned is lost with the update.
+
 ## 0.7.1 – Learning in mild weather
 
 ### Added
