@@ -259,7 +259,7 @@ In auto mode:
 
 At the first start the integration **disables OTGateway's equitherm, PID and turbo**. It then sets `heating.enabled` and `heating.target` itself, and re-sends them within about 2 minutes if something else changes them.
 
-If the gateway has a manual "Indoor temp" sensor that reads 0 °C (never set, or after a power cut), the integration sends it the room temperature. Otherwise the gateway frost protection would switch heating on every 10 minutes. A value set by you or by an automation is left alone.
+If the gateway has a manual "Indoor temp" sensor that reads 0 °C (never set, or after a power cut) or has not moved for 3 hours, the integration sends it the room temperature and keeps it up to date. At 0 °C the gateway frost protection would switch heating on every 10 minutes, and a fixed value would hide a real frost. A value that an automation keeps up to date is left alone.
 
 - **Move to the climate entity** any automation that switches OTGateway heating or writes its target: use `climate.turn_on` / `turn_off`, `climate.set_temperature`, `climate.set_preset_mode` or `climate.set_hvac_mode: auto`.
 - **Replace presence automations** that set temperatures with the built-in presence and arrival options.

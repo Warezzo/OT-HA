@@ -241,6 +241,7 @@ class SmartThermostat:
         # measurements / outputs
         self.room_temp: Optional[float] = None
         self._last_room: Optional[float] = None  # last reading, however old
+        self._frost = False  # the room is at the frost limit of the gateway
         self._room_seen: Optional[datetime] = None  # when the room sensor last gave a reading
         self.outdoor_temp: Optional[float] = None
         self.output: Optional[ControlOutput] = None
@@ -797,7 +798,11 @@ class SmartThermostat:
                 "at": dt_util.utcnow().isoformat(),
             }
             _LOGGER.debug("Cooling episode: %s (%s)", details, "used" if accepted else "outlier")
-        await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint)
+        # real frost, with the thermostat off: the gateway frost protection may heat the
+        # room a little above its limit, instead of being switched off every time
+        limit = self.hub.frost_limit
+        self._frost = self.room_temp is not None and self.room_temp < limit + (1.0 if self._frost else 0.05)
+        await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint, self._frost)
         await self.hub.async_feed_indoor(self.room_temp, self._last_room)
         self._check_gateway_starts(now_mono)
         await self._async_save()

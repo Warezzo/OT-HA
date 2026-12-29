@@ -209,19 +209,60 @@ async def test_the_gateway_gets_the_room_temperature(hass: HomeAssistant, mqtt_m
     assert gateway.indoor == 4.0
 
 
-async def test_an_indoor_value_set_by_others_is_left_alone(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    gateway = Gateway(hass, mqtt_mock, 21.3)  # an automation of the user feeds it
+async def test_an_indoor_value_kept_up_to_date_by_others_is_left_alone(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    gateway = Gateway(hass, mqtt_mock, 21.3)
     entry = await _start(hass, gateway)
-    await _run(hass, freezer, entry, gateway, 10)
-    assert gateway.fed == [] and gateway.indoor == 21.3
+    for value in (21.3, 21.2, 21.1, 21.3):  # an automation of the user, with another sensor
+        gateway.indoor = value
+        await _run(hass, freezer, entry, gateway, 150)
+        assert gateway.fed == [] and gateway.indoor == value
 
-    # and when the user takes over from us
+    # and when an automation takes over from us
     gateway.indoor = 0.0
     await _run(hass, freezer, entry, gateway, 5)
     assert gateway.indoor == 19.5
-    gateway.indoor = 22.0
-    await _run(hass, freezer, entry, gateway, 10)
-    assert gateway.indoor == 22.0
+    sent = len(gateway.fed)
+    for value in (22.0, 22.1):
+        gateway.indoor = value
+        await _run(hass, freezer, entry, gateway, 150)
+        assert gateway.indoor == value and len(gateway.fed) == sent
+
+
+async def test_a_forgotten_indoor_value_is_replaced_by_the_real_one(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    """A number typed once would hide a real frost from the gateway: it follows the room sensor instead."""
+    gateway = Gateway(hass, mqtt_mock, 20.0)
+    entry = await _start(hass, gateway)
+    await _run(hass, freezer, entry, gateway, 170)
+    assert gateway.indoor == 20.0
+    await _run(hass, freezer, entry, gateway, 15)
+    assert gateway.indoor == 19.5
+    for room in ("19.2", "18.7", "18.7", "19.9"):
+        hass.states.async_set("sensor.room", room, CELSIUS)
+        await _run(hass, freezer, entry, gateway, 200)
+        assert gateway.indoor == float(room)
+    assert gateway.starts == []
+
+
+async def test_real_frost_is_heated_without_short_starts(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    """Thermostat off in a freezing house: the gateway protection heats it, in long runs."""
+    gateway = Gateway(hass, mqtt_mock, 0.0)
+    entry = await _start(hass, gateway)
+    await entry.runtime_data.async_set_hvac_mode("off")
+    room, coldest, on_steps = 5.5, 5.5, 0
+
+    def house(_i: int) -> None:
+        nonlocal room, coldest, on_steps
+        on = gateway.settings["heating"]["enabled"]
+        on_steps += on
+        room += (0.8 if on else -0.4) * STEP_S / 3600
+        coldest = min(coldest, room)
+        hass.states.async_set("sensor.room", f"{room:.2f}", CELSIUS)
+
+    await _run(hass, freezer, entry, gateway, 24 * 60, house)
+    assert coldest > 4.5
+    assert 1 <= len(gateway.starts) <= 8
+    assert on_steps * STEP_S / 60 / len(gateway.starts) > 45  # minutes per run
+    assert _issue(hass, entry) is None
 
 
 async def test_warning_when_the_gateway_starts_heating_by_itself(hass: HomeAssistant, mqtt_mock, freezer) -> None:
