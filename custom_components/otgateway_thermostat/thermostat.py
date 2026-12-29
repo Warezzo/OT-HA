@@ -92,6 +92,7 @@ from .const import (
     default_value,
 )
 from .controller import (
+    LOW_LOAD_BIAS_MAX,
     ControlInput,
     ControllerConfig,
     ControlMode,
@@ -302,6 +303,8 @@ class SmartThermostat:
             if _finite(integral) is not None:
                 limit = self.cfg.integral_limit
                 self.controller.state.integral = max(-limit, min(limit, float(integral)))
+                carried = _finite(stored.get("bias_in_integral")) or 0.0
+                self.controller.state.bias_in_integral = max(0.0, min(LOW_LOAD_BIAS_MAX, carried))
             self.heat_model = HeatUpModel.from_dict(stored.get("heat_up"))
             self.cooling_model = CoolingModel.from_dict(stored.get("cooling"))
             self._boiler_min_seen = _finite(stored.get("boiler_min_flow"))
@@ -805,6 +808,7 @@ class SmartThermostat:
         return {
             "params": asdict(self.controller.params),
             "integral": round(self.controller.state.integral, 1),
+            "bias_in_integral": round(self.controller.state.bias_in_integral, 1),
             "heat_up": self.heat_model.as_dict(),
             "cooling": self.cooling_model.as_dict(),
             "boiler_min_flow": self._boiler_min_seen,

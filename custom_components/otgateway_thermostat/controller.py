@@ -48,7 +48,7 @@ from __future__ import annotations
 import math
 import time
 from collections import deque
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, replace
 from enum import StrEnum
 from typing import Any, Optional
 
@@ -202,7 +202,8 @@ class LearnedParams:
     # °C added to the request when it is turned into low-load cycles: learned
     # from the integral over low-load windows, so the cycles deliver what the
     # room needs without bending the curve (which stays the one for continuous
-    # modulation)
+    # modulation).  When it is positive the house needs more than the curve
+    # gives, so outside low load it is carried by the integral (_place_bias)
     low_load_bias: float = 0.0
     low_load_learned_seconds: float = 0.0
     # learning statistics
@@ -405,6 +406,8 @@ class _State:
     win_burner_limited: bool = False
     win_learned: bool = False  # the last window was learned
     win_low_learned: bool = False  # ... and it was a low-load one
+    # part of the integral that is the cycle correction, moved there while modulating
+    bias_in_integral: float = 0.0
     # seconds spent in each learning state, decaying (half-life learning_stats_half_life_h)
     learning_time: dict[str, float] = field(default_factory=dict)
 
@@ -455,7 +458,7 @@ class HeatingController:
             low_load_threshold=p.low_load_threshold,
             low_load_run_overshoot=p.low_load_run_overshoot,
         )
-        self.state.integral = 0.0
+        self.state.integral = self.state.bias_in_integral = 0.0
 
     def reset_boiler_adaptation(self) -> None:
         """Forget what low load learned about the boiler (e.g. after replacing it)."""
@@ -558,7 +561,7 @@ class HeatingController:
         if st.blocked:
             return self._satisfied(inp, r)
         phase_flow = self._phase_flow(r, high)
-        self._choose_regime(r, phase_flow, now)
+        r = self._choose_regime(r, phase_flow, now)
         if st.low_load:
             return self._low_load(inp, r, phase_flow)
         return self._modulate(inp, r, high)
@@ -647,9 +650,10 @@ class HeatingController:
         # the lowest heat the output can represent: with low-load cycling the duty
         # reaches 0 when the flow falls to room temperature, otherwise the floor
         lower = room if cfg.low_load_enabled else floor
+        lowest = output + self.params.low_load_bias if st.low_load and not burner_limited else output
         saturated = (
             error > 0 and (output >= high or correction >= cfg.max_correction or 0 < cfg.max_boost <= boost)
-        ) or (error < 0 and (output <= lower or correction <= -cfg.max_correction))
+        ) or (error < 0 and (lowest <= lower or correction <= -cfg.max_correction))
         self._integrate(inp, error, delta, saturated, dt)
 
         # ---- self-tuning of the curve
@@ -729,7 +733,7 @@ class HeatingController:
     def _heating_off(self, low: float, now: float) -> ControlOutput:
         st = self.state
         st.learning = LearningState.HEATING_OFF
-        st.integral = 0.0
+        st.integral = st.bias_in_integral = 0.0
         st.filtered = None
         st.target_changed_at = now
         st.low_load = False
@@ -749,7 +753,7 @@ class HeatingController:
         self._trend.reset()
         st.trend = 0.0
         st.stable_since = None
-        requested = curve + st.integral
+        requested = curve + st.integral + self._bias_missing()
         self._switch(requested > inp.target + 2.0, inp.now, force=True)
         return ControlOutput(
             heating_enabled=st.heating_on,
@@ -787,16 +791,47 @@ class HeatingController:
         run_flow = max(r.floor, r.requested + self.cfg.low_load_hysteresis)
         return min(run_flow + self.params.low_load_run_overshoot, high)
 
-    def _choose_regime(self, r: _Request, phase_flow: float, now: float) -> None:
+    def _bias_missing(self) -> float:
+        """Positive cycle correction not carried by the integral, °C."""
+        return max(self.params.low_load_bias, 0.0) - self.state.bias_in_integral
+
+    def _place_bias(self, r: _Request) -> _Request:
+        """Keep a positive cycle correction where the current regime uses it.
+
+        In low load it is added to the duty.  The boiler that modulates knows
+        only the request: without the correction the flow would fall back to a
+        curve known to be too low, and stay at the minimum on a colder day until
+        the integral has grown again.  So the integral carries it there (and the
+        curve can learn it).  The heat asked for does not change at the switch.
+        """
+        st = self.state
+        in_duty = st.low_load and not r.burner_limited
+        move = -st.bias_in_integral if in_duty else self._bias_missing()
+        if not move:
+            return r
+        limit = self.cfg.integral_limit
+        before = st.integral
+        st.integral = max(-limit, min(limit, st.integral + move))
+        st.bias_in_integral += move
+        st.filtered = r.requested + st.integral - before
+        return replace(r, requested=st.filtered)
+
+    def _choose_regime(self, r: _Request, phase_flow: float, now: float) -> _Request:
         """Enter or leave low load, with a hysteresis on the requested flow."""
         cfg = self.cfg
         st = self.state
+        requested = r.requested + self._bias_missing()  # as the boiler would be asked for while modulating
         if not cfg.low_load_enabled:
             st.low_load = False
+            r = self._place_bias(r)
         elif st.low_load:
-            st.low_load = r.requested < r.threshold + cfg.low_load_hysteresis
-        elif r.requested < r.threshold:
+            st.low_load = requested < r.threshold + cfg.low_load_hysteresis
+            r = self._place_bias(r)
+        elif requested >= r.threshold:
+            r = self._place_bias(r)
+        else:
             st.low_load = True
+            r = self._place_bias(r)
             st.phase_on = st.heating_on
             st.phase_end = now  # plan a phase right away
             st.cycle_started_at = None
@@ -811,6 +846,7 @@ class HeatingController:
                 self._start_on_phase(phase_flow, now)
                 st.phase_planned = on_time
                 st.phase_end = max(now, st.heating_changed_at + on_time)
+        return r
 
     def _modulate(self, inp: ControlInput, r: _Request, high: float) -> ControlOutput:
         """The boiler can follow the request: heating on at the requested flow."""
@@ -1274,7 +1310,8 @@ class HeatingController:
             st.win_burner_limited = False
         st.win_s += dt
         st.win_err += error * dt
-        st.win_i += st.integral * dt
+        # without the cycle correction, wherever it is
+        st.win_i += (st.integral - st.bias_in_integral) * dt
         st.win_x += x * dt
         st.win_outdoor += outdoor * dt
         if st.low_load:
@@ -1301,7 +1338,9 @@ class HeatingController:
         if low_load_window:
             self._learn_low_load(st.win_i / n, rest)
         else:
-            self._learn_step(st.win_i / n, st.win_x / n, st.win_outdoor / n, rest)
+            # the curve also learns the positive cycle correction: it was missing from the curve
+            integral = st.win_i / n + max(self.params.low_load_bias, 0.0)
+            self._learn_step(integral, st.win_x / n, st.win_outdoor / n, rest)
 
     def _learn_low_load(self, integral: float, seconds: float) -> None:
         """Move the mean integral of a low-load window into the cycle correction.
@@ -1316,6 +1355,11 @@ class HeatingController:
         old = p.low_load_bias
         p.low_load_bias = max(-LOW_LOAD_BIAS_MAX, min(LOW_LOAD_BIAS_MAX, old + k * integral))
         st.integral -= p.low_load_bias - old
+        if st.bias_in_integral:
+            # modulating now: the integral carries the new value
+            missing = self._bias_missing()
+            st.integral += missing
+            st.bias_in_integral += missing
         p.low_load_learned_seconds += seconds
         p.last_learned = time.time()
         st.win_low_learned = True

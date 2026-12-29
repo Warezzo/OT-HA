@@ -970,3 +970,86 @@ def test_learning_shares_decay_and_sum():
     shares = ctrl.learning_shares()
     assert 95 <= sum(shares.values()) <= 105
     assert next(iter(shares)) in {s.value for s in c.LearningState}
+
+
+# ---- 0.7.2: a positive cycle correction follows the boiler into modulation
+
+def _with_bias(bias: float, **cfg):
+    ctrl = make(min_flow_temp=41.0, max_flow_temp=50.0, design_flow_temp=55.0, design_outdoor_temp=-2.0, **cfg)
+    ctrl.params.low_load_bias = bias
+    return ctrl
+
+
+def _hold(ctrl, outdoor: float, hours: float, t: float, target: float = 21.0):
+    out = None
+    for _ in range(int(hours * 120)):
+        out = ctrl.step(inp(t, room=target, outdoor=outdoor, target=target))
+        t += 30
+    return out, t
+
+
+def test_colder_day_keeps_the_learned_correction():
+    """What the cycles have learned is asked for as flow when the boiler modulates (0.7.1 stayed at 41 °C)."""
+    ctrl = _with_bias(9.0, learning_enabled=False)
+    out, t = _hold(ctrl, outdoor=18.0, hours=1, t=0.0)
+    assert ctrl.state.low_load
+    assert ctrl.state.bias_in_integral == 0.0
+    out, t = _hold(ctrl, outdoor=8.0, hours=1, t=t)
+    assert not ctrl.state.low_load
+    assert out.flow_setpoint == 50.0
+    assert ctrl.state.bias_in_integral == 9.0
+
+
+def test_correction_moves_without_a_step_and_comes_back():
+    ctrl = _with_bias(6.0, learning_enabled=False)
+    t, previous, regimes = 0.0, None, set()
+    for i in range(1200):
+        outdoor = 18.0 - 10.0 * (1 - abs(1 - i / 600))  # 18 -> 8 -> 18
+        out = ctrl.step(inp(t, room=21.0, outdoor=outdoor, target=21.0))
+        st = ctrl.state
+        demand = out.requested_flow + (ctrl.params.low_load_bias if st.low_load else 0.0)
+        if previous is not None:
+            assert abs(demand - previous) < 0.3
+        previous = demand
+        regimes.add(st.low_load)
+        assert st.bias_in_integral == (0.0 if st.low_load else 6.0)
+        t += 30
+    assert regimes == {True, False}
+    assert ctrl.state.low_load
+    assert ctrl.state.integral == pytest.approx(0.0, abs=0.01)
+
+
+def test_curve_learns_the_correction_while_modulating():
+    ctrl = _with_bias(6.0, learning_after_target_change_min=0, learning_settle_min=0)
+    gain = ctrl.params.gain
+    _hold(ctrl, outdoor=6.0, hours=8, t=0.0)
+    assert ctrl.params.gain > gain
+    assert ctrl.state.integral < 3.0
+
+
+def test_negative_correction_stays_in_the_duty():
+    ctrl = _with_bias(-6.0, learning_enabled=False)
+    _hold(ctrl, outdoor=4.0, hours=1, t=0.0)
+    assert not ctrl.state.low_load
+    assert ctrl.state.bias_in_integral == 0.0
+    assert ctrl.state.integral == pytest.approx(0.0, abs=0.01)
+
+
+def test_off_and_reset_forget_where_the_correction_was():
+    ctrl = _with_bias(6.0, learning_enabled=False)
+    _, t = _hold(ctrl, outdoor=6.0, hours=1, t=0.0)
+    assert ctrl.state.bias_in_integral == 6.0
+    ctrl.step(inp(t, room=21.0, outdoor=6.0, target=21.0, enabled=False))
+    assert (ctrl.state.integral, ctrl.state.bias_in_integral, ctrl.params.low_load_bias) == (0.0, 0.0, 6.0)
+    _hold(ctrl, outdoor=6.0, hours=1, t=t + 30)
+    assert ctrl.state.bias_in_integral == 6.0
+    ctrl.reset_learning()
+    assert (ctrl.state.integral, ctrl.state.bias_in_integral, ctrl.params.low_load_bias) == (0.0, 0.0, 0.0)
+
+
+def test_curve_only_uses_the_positive_correction():
+    """Without the room sensor the flow keeps what the cycles had learned."""
+    with_bias, without = _with_bias(6.0), _with_bias(0.0)
+    a = with_bias.step(inp(0.0, room=None, outdoor=8.0, target=21.0))
+    b = without.step(inp(0.0, room=None, outdoor=8.0, target=21.0))
+    assert a.requested_flow == pytest.approx(b.requested_flow + 6.0)

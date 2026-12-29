@@ -155,7 +155,8 @@
       "emitter_changed": "You changed the heating system: the water temperature on the coldest days, the maximum water temperature and the maximum warm-up boost now show the proposed values. Check them and save again."
     },
     "abort": {
-      "integral_warning_on": "⚠️ The room correction is close to its limit: the curve is far from what the house needs. If it stays like this, raise the design flow temperature a little."
+      "integral_warning_low": "⚠️ The room correction is close to its upper limit: the curve gives less heat than the house needs now. If it stays like this for days, also many hours after a change of target, raise the water temperature on the coldest days a little. The new value is used only after resetting the learned curve.",
+      "integral_warning_high": "⚠️ The room correction is close to its lower limit: the curve gives more heat than the house needs now. If it stays like this for days, lower the water temperature on the coldest days a little. The new value is used only after resetting the learned curve."
     }
   },
   "issues": {

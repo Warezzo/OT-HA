@@ -290,7 +290,8 @@ class OTGThermostatOptionsFlow(OptionsFlow):
         integral_warning = ""
         if rep["integral_near_limit"]:
             warnings = await async_get_translations(self.hass, language, "options", {DOMAIN})
-            text = warnings.get(f"component.{DOMAIN}.options.abort.integral_warning_on", "")
+            key = "integral_warning_low" if rep["integral"] > 0 else "integral_warning_high"
+            text = warnings.get(f"component.{DOMAIN}.options.abort.{key}", "")
             integral_warning = f"\n\n{text}" if text else ""
         return {
             "low_load": num(rep["low_load_bias"], " °C", 1),

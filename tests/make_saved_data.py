@@ -52,6 +52,7 @@ ALL_OPTIONS = {
 CASES = {"radiators": (RADIATORS, {}), "underfloor": (UNDERFLOOR, {}), "all_options": (RADIATORS, ALL_OPTIONS)}
 LEARNED = {
     "gain": 4.27, "offset": 1.5, "low_load_raise": 3.0, "low_load_threshold": 6.0, "low_load_run_overshoot": 2.0,
+    "low_load_bias": 4.0, "low_load_learned_seconds": 14400.0,
     "learned_seconds": 30000.0, "outdoor_min": 1.0, "outdoor_max": 12.0, "last_learned": 1790000000.0,
 }
 
@@ -92,6 +93,8 @@ async def test_write(hass: HomeAssistant, mqtt_mock, hass_storage, freezer, case
         if hasattr(t.controller.params, key):
             setattr(t.controller.params, key, value)
     t.controller.state.integral = 2.2
+    if hasattr(t.controller.state, "bias_in_integral"):
+        t.controller.state.bias_in_integral = 1.5
     for rate, outdoor, gap in ((0.8, 3.0, 2.0), (0.9, 4.0, 4.0), (1.1, 8.0, 2.0), (1.2, 9.0, 3.0), (1.0, 7.0, 4.0)):
         t.heat_model.record(rate, outdoor, gap, gap / rate)
     t.cooling_model.record(0.02, 6.0)
