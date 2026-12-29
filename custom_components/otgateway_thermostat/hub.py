@@ -7,6 +7,7 @@ Topics used, with ``<prefix>`` being the "Prefix" set in the gateway MQTT page:
 * ``<prefix>/settings``         JSON with the gateway settings
 * ``<prefix>/settings/set``     partial JSON to change settings
 * ``<prefix>/sensors/<name>``   JSON ``{"value": ..., "connected": ...}``
+* ``<prefix>/sensors/<name>/set``  ``{"value": ...}``, for the "manual" sensors only
 """
 
 from __future__ import annotations
@@ -15,6 +16,7 @@ import json
 import logging
 import math
 import time
+from collections import deque
 from collections.abc import Callable
 from typing import Any, Optional
 
@@ -22,7 +24,12 @@ from homeassistant.components import mqtt
 from homeassistant.components.mqtt.models import ReceiveMessage
 from homeassistant.core import CALLBACK_TYPE, HomeAssistant, callback
 
-from .const import FEEDBACK_RESEND_S
+from .const import (
+    FALLBACK_FROST_LIMIT,
+    FEEDBACK_RESEND_S,
+    GATEWAY_INDOOR_FROZEN_S,
+    GATEWAY_INDOOR_SENSOR,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,6 +68,16 @@ class OTGatewayHub:
         self._sent_enabled: Optional[bool] = None
         self._sent_target: Optional[float] = None
         self._sent_at: float = -1e9
+        # heating switched on by the gateway itself while our command was off
+        self.self_starts: deque[float] = deque()
+
+        # nobody else gives the gateway an indoor value: we keep it up to date
+        self.feeds_indoor = False
+        # last values sent, after the one found: the gateway may still report an earlier one
+        self._indoor_sent: deque[float] = deque(maxlen=5)
+        self._indoor_sent_at: float = -1e9
+        self._indoor_reported: Optional[float] = None
+        self._indoor_changed_at: float = 0.0
 
     # ------------------------------------------------------------- lifecycle
     async def async_start(self) -> None:
@@ -128,6 +145,12 @@ class OTGatewayHub:
     def _on_settings(self, msg: ReceiveMessage) -> None:
         if (data := self._json(msg)) is not None:
             self._seen(msg)
+            if (
+                self._sent_enabled is False
+                and _get(self.settings, "heating", "enabled") is False
+                and _get(data, "heating", "enabled") is True
+            ):
+                self.self_starts.append(time.monotonic())
             self.settings = data
             self._notify("settings")
 
@@ -212,6 +235,12 @@ class OTGatewayHub:
         return _float(data.get("value"))
 
     @property
+    def frost_limit(self) -> float:
+        """At or below this temperature the gateway switches heating on by itself."""
+        value = _float(_get(self.settings, "heating", "freezeProtection", "lowTemp"))
+        return value if value is not None else FALLBACK_FROST_LIMIT
+
+    @property
     def regulators_enabled(self) -> bool:
         return bool(
             _get(self.settings, "equitherm", "enabled")
@@ -242,13 +271,16 @@ class OTGatewayHub:
         self._sent_enabled = None
         self._sent_target = None
 
-    async def async_apply(self, enabled: bool, target: float) -> bool:
+    async def async_apply(self, enabled: bool, target: float, frost: bool = False) -> bool:
         """Send heating enable + flow target only when something changed.
 
         Every accepted settings/set is written to the gateway flash, so the
         caller already rate-limits the target and here duplicates are dropped.
         If the gateway reports different values (changed from its web page or
         after a reboot) they are re-sent at most every FEEDBACK_RESEND_S.
+
+        ``frost``: the house is really freezing.  Heating that the gateway
+        frost protection has switched on is then left on.
         """
         target = float(round(self.clamp_target(target)))
         if not enabled and self._sent_target is not None:
@@ -267,6 +299,8 @@ class OTGatewayHub:
             or (current_target is not None and abs(current_target - target) > 0.01)
             or self.regulators_enabled
         )
+        if not changed and frost and not enabled:
+            return False
         if not changed and not (drift and now - self._sent_at >= FEEDBACK_RESEND_S):
             return False
 
@@ -283,3 +317,53 @@ class OTGatewayHub:
         self._sent_at = now
         await self.async_publish_settings(payload)
         return True
+
+    async def async_feed_indoor(self, room: Optional[float], last_room: Optional[float]) -> None:
+        """Give the gateway the room temperature when it has none of its own.
+
+        A manual "Indoor temp" sensor of the gateway reads 0 °C until somebody
+        sends a value, also after every power cut.  The gateway takes that for
+        frost: with heating off it switches heating on after 10 minutes, we
+        switch it off again, and the burner lights for a few seconds every
+        10 minutes.  A fixed value is wrong too: the gateway would not see a
+        real frost.  So a value that is 0, or has not moved for hours, is taken
+        over and follows the room; one kept up to date by an automation is left
+        alone.  Not a setting: nothing is written to the flash, and the gateway
+        ignores it for the other types of sensor.
+
+        ``last_room`` is the last known reading: without a current one it is
+        still better than 0 °C.
+        """
+        data = self.sensors.get(GATEWAY_INDOOR_SENSOR)
+        if not data or data.get("connected") is False:
+            return
+        reported = _float(data.get("value"))
+        if reported is None:
+            return
+        now = time.monotonic()
+        if reported != self._indoor_reported:
+            self._indoor_reported, self._indoor_changed_at = reported, now
+        if reported == 0:
+            self.feeds_indoor = True
+            room = room if room is not None else last_room
+        elif not self.feeds_indoor:
+            if now - self._indoor_changed_at < GATEWAY_INDOOR_FROZEN_S:
+                return
+            self.feeds_indoor = True
+            self._indoor_sent.clear()
+        elif self._indoor_sent and all(abs(reported - sent) > 0.02 for sent in self._indoor_sent):
+            self.feeds_indoor = False  # somebody else sets it now
+        if not self.feeds_indoor or room is None:
+            return
+        value = round(room, 1)
+        if abs(reported - value) < 0.05 or (
+            self._indoor_sent and value == self._indoor_sent[-1] and now - self._indoor_sent_at < FEEDBACK_RESEND_S
+        ):
+            return
+        if not self._indoor_sent:
+            self._indoor_sent.append(reported)
+        self._indoor_sent.append(value)
+        self._indoor_sent_at = now
+        await mqtt.async_publish(
+            self.hass, f"{self.prefix}/sensors/{GATEWAY_INDOOR_SENSOR}/set", json.dumps({"value": value}), qos=1, retain=False
+        )

@@ -131,3 +131,11 @@ OUTDOOR_SENSOR_STALE_S: Final = 3 * 3600
 # minimum flow used until the boiler reports its own (OpenTherm ID 49)
 FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120
+# default name of the room sensor of the gateway, as it appears in its MQTT topics
+GATEWAY_INDOOR_SENSOR: Final = "indoor_temp"
+# an indoor value on the gateway that has not moved for this long is a forgotten one, not a live sensor
+GATEWAY_INDOOR_FROZEN_S: Final = 3 * 3600
+# frost limit of the gateway (its default) when it does not report one
+FALLBACK_FROST_LIMIT: Final = 5.0
+# heating switched on by the gateway itself, against our command: warn after this many in an hour
+GATEWAY_STARTS_WARN: Final = 3
