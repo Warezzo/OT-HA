@@ -155,8 +155,7 @@
       "emitter_changed": "You changed the heating system: the water temperature on the coldest days, the maximum water temperature and the maximum warm-up boost now show the proposed values. Check them and save again."
     },
     "abort": {
-      "integral_warning_on": "\n\n⚠️ The room correction is close to its limit: the curve is far from what the house needs. If it stays like this, raise the design flow temperature a little.",
-      "integral_warning_off": ""
+      "integral_warning_on": "⚠️ The room correction is close to its limit: the curve is far from what the house needs. If it stays like this, raise the design flow temperature a little."
     }
   },
   "issues": {

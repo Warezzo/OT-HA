@@ -287,9 +287,11 @@ class OTGThermostatOptionsFlow(OptionsFlow):
             return translations.get(f"component.{DOMAIN}.entity.sensor.learning_state.state.{key}", key)
 
         why = " · ".join(f"{state_name(k)} {v} %" for k, v in list(rep["learning_shares"].items())[:4]) or na
-        warning_key = "integral_warning_on" if rep["integral_near_limit"] else "integral_warning_off"
-        warnings = await async_get_translations(self.hass, language, "options", {DOMAIN})
-        integral_warning = warnings.get(f"component.{DOMAIN}.options.abort.{warning_key}", "")
+        integral_warning = ""
+        if rep["integral_near_limit"]:
+            warnings = await async_get_translations(self.hass, language, "options", {DOMAIN})
+            text = warnings.get(f"component.{DOMAIN}.options.abort.integral_warning_on", "")
+            integral_warning = f"\n\n{text}" if text else ""
         return {
             "low_load": num(rep["low_load_bias"], " °C", 1),
             "low_load_hours": num(rep["low_load_learned_hours"], " h"),

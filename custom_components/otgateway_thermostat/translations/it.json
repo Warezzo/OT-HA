@@ -155,8 +155,7 @@
       "emitter_changed": "Hai cambiato il tipo di impianto: la temperatura dell'acqua nei giorni più freddi, la temperatura massima dell'acqua e la spinta massima mostrano ora i valori proposti. Controllali e salva di nuovo."
     },
     "abort": {
-      "integral_warning_on": "\n\n⚠️ La correzione ambiente è vicina al limite: la curva è lontana da quello che serve alla casa. Se resta così, alza un po' la mandata di progetto.",
-      "integral_warning_off": ""
+      "integral_warning_on": "⚠️ La correzione ambiente è vicina al limite: la curva è lontana da quello che serve alla casa. Se resta così, alza un po' la mandata di progetto."
     }
   },
   "issues": {
