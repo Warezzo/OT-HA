@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.7.3 – No more deprecation warnings
+
+### Fixed
+- **Three warnings in the log since Home Assistant 2026.11** (`OTGClimate provides the deprecated _attr_temperature_unit`, `current_temperature`, `target_temperature`). Home Assistant renamed these fields of climate entities and stops reading the old names in 2027.11. The thermostat now provides the new names, and keeps the old ones for Home Assistant versions before 2026.11.
+
+### Notes
+- Nothing else changes: same temperatures, same control, same options and learned data.
+
 ## 0.7.2 – The cycle correction also counts on colder days
 
 ### Fixed

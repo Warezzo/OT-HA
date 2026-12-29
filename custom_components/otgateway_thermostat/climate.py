@@ -52,6 +52,9 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
     _attr_name = None
     _live = True
     _attr_translation_key = "thermostat"
+    # Home Assistant 2026.11 renamed the unit, current and target temperature to native_*
+    # and drops the old names in 2027.11. Provide both: older versions only read the old ones.
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_supported_features = (
         ClimateEntityFeature.TARGET_TEMPERATURE
@@ -134,12 +137,16 @@ class OTGClimate(OTGThermostatEntity, ClimateEntity, RestoreEntity):
         return HVACAction.IDLE
 
     @property
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         return self.thermostat.room_temp
 
     @property
-    def target_temperature(self) -> float:
+    def native_target_temperature(self) -> float:
         return self.thermostat.display_target
+
+    # names before Home Assistant 2026.11 (see _attr_native_temperature_unit)
+    current_temperature = native_current_temperature
+    target_temperature = native_target_temperature
 
     @property
     def preset_mode(self) -> str:
