@@ -459,6 +459,7 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
     setpoint_writes = 0
     last_written = None
     modes: dict[str, float] = {}
+    learning_states: dict[str, float] = {}
     room_min = room_max = None
     settle = (4 if prof.house.emitter == "underfloor" else 1) * 3600.0
     cool_tr, cool_true = planner.CoolingTracker(settle_s=settle), planner.CoolingTracker(settle_s=settle)
@@ -519,6 +520,8 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
                     last_written = (enabled, setpoint)
                 if t >= warmup:
                     modes[str(res.mode)] = modes.get(str(res.mode), 0.0) + CONTROL_S
+                    lstate = str(getattr(ctrl.state, "learning", ""))
+                    learning_states[lstate] = learning_states.get(lstate, 0.0) + CONTROL_S
             elif mode == "fixed":
                 if measured <= target - 0.3:
                     thermo_on = True
@@ -570,6 +573,9 @@ def run(mode: str = "controller", mean_out: float = 8.0, amp: float = 3.0, days:
             low_load_threshold=getattr(ctrl.params, "low_load_threshold", None),
             low_load_run_overshoot=getattr(ctrl.params, "low_load_run_overshoot", None),
             exponent=prof.house.exponent,
+            learned_hours=round(getattr(ctrl.params, "learned_seconds", 0.0) / 3600.0, 1),
+            integral_end=round(ctrl.state.integral, 2),
+            learning_h={k: round(v / 3600, 1) for k, v in learning_states.items()},
         )
     if cooling:
         res["cooling_episodes"] = cool_episodes

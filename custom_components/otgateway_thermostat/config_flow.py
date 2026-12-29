@@ -241,7 +241,8 @@ class OTGThermostatOptionsFlow(OptionsFlow):
         if thermostat is None or not hasattr(thermostat, "learning_report"):
             return dict.fromkeys(
                 ("state", "confidence", "hours", "outdoor", "gain", "offset", "integral", "curve", "rates",
-                 "episodes", "last", "cooling", "cooling_episodes"),
+                 "episodes", "last", "cooling", "cooling_episodes", "low_load", "low_load_hours", "why",
+                 "integral_warning"),
                 na,
             )
         rep = thermostat.learning_report()
@@ -282,7 +283,18 @@ class OTGThermostatOptionsFlow(OptionsFlow):
             last_dt = dt_util.parse_datetime(rep["last_learned"])
             if last_dt:
                 last = dt_util.as_local(last_dt).strftime("%Y-%m-%d %H:%M")
+        def state_name(key: str) -> str:
+            return translations.get(f"component.{DOMAIN}.entity.sensor.learning_state.state.{key}", key)
+
+        why = " · ".join(f"{state_name(k)} {v} %" for k, v in list(rep["learning_shares"].items())[:4]) or na
+        warning_key = "integral_warning_on" if rep["integral_near_limit"] else "integral_warning_off"
+        warnings = await async_get_translations(self.hass, language, "options", {DOMAIN})
+        integral_warning = warnings.get(f"component.{DOMAIN}.options.abort.{warning_key}", "")
         return {
+            "low_load": num(rep["low_load_bias"], " °C", 1),
+            "low_load_hours": num(rep["low_load_learned_hours"], " h"),
+            "why": why,
+            "integral_warning": integral_warning,
             "state": state,
             "confidence": f"{rep['confidence']} %",
             "hours": num(rep["learned_hours"], " h"),

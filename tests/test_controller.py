@@ -912,3 +912,61 @@ def test_reset_boiler_adaptation_keeps_the_curve():
     ctrl.reset_boiler_adaptation()
     assert (p.low_load_raise, p.low_load_threshold, p.low_load_run_overshoot, p.gain) == (0.0, 0.0, 0.0, 3.3)
     assert not ctrl.state.cycles and not ctrl.state.modulating_stops
+
+
+# ---- 0.7.1: learning in low-load cycles (mild climate)
+
+def test_low_load_window_teaches_cycle_correction_not_curve():
+    """A stable low-load window moves its mean integral into the cycle correction, output continuous."""
+    ctrl = make(learning_after_target_change_min=0, learning_settle_min=0)
+    gain, offset = ctrl.params.gain, ctrl.params.offset
+    st = ctrl.state
+    st.low_load = True
+    st.heating_on = True
+    st.integral = 6.0
+    before = ctrl.params.low_load_bias + st.integral
+    ctrl._learn_low_load(6.0, 3600.0)
+    assert ctrl.params.low_load_bias > 0
+    assert ctrl.params.low_load_bias + st.integral == pytest.approx(before)
+    assert (ctrl.params.gain, ctrl.params.offset) == (gain, offset)
+    assert ctrl.params.low_load_learned_seconds == 3600.0
+
+
+def test_mild_climate_low_load_learns_and_frees_the_integral():
+    """Room held at target by low-load cycles for hours: the correction learns, the integral leaves its limit."""
+    ctrl = make(learning_after_target_change_min=0, learning_settle_min=0, learning_window_min=60)
+    ctrl.state.integral = 4.0
+    t = 0.0
+    gain, offset = ctrl.params.gain, ctrl.params.offset
+    for _ in range(int(10 * 3600 / 30)):
+        ctrl.step(inp(t, room=20.0, outdoor=16.0, flame=None))
+        t += 30
+    assert ctrl.state.low_load
+    assert ctrl.params.low_load_learned_seconds > 3600
+    assert abs(ctrl.state.integral) < 2.0
+    assert ctrl.params.low_load_bias > 2.0
+    assert (ctrl.params.gain, ctrl.params.offset) == (gain, offset)  # the curve is not bent by low load
+    assert ctrl.learning_shares()  # time per learning state is tracked
+
+
+def test_low_load_bias_is_applied_to_the_duty():
+    ctrl = make()
+    t = 0.0
+    for _ in range(3):
+        out = ctrl.step(inp(t, room=20.0, outdoor=14.0))
+        t += 30
+    base = out.duty
+    ctrl.params.low_load_bias = 3.0
+    out = ctrl.step(inp(t, room=20.0, outdoor=14.0))
+    assert out.duty > base
+
+
+def test_learning_shares_decay_and_sum():
+    ctrl = make()
+    t = 0.0
+    for _ in range(200):
+        ctrl.step(inp(t, room=18.0, outdoor=5.0))
+        t += 30
+    shares = ctrl.learning_shares()
+    assert 95 <= sum(shares.values()) <= 105
+    assert next(iter(shares)) in {s.value for s in c.LearningState}

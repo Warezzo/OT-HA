@@ -182,6 +182,10 @@ confidence = 100 · (0.5 · min(learned_h / 24, 1) + 0.3 · min(outdoor_span / 8
 
 Each learning step moves the fraction μ = 0.002 of the integral into the curve. That is a time constant of about 4 hours of stable operation, so the curve follows the house within days and keeps adapting through the season. A 2-hour window moves 0.002 × 240 ≈ 48 % of its mean integral in one step; the 240 compounded steps of the stable path would move about 38 %. Slightly faster, still well below one, so stable.
 
+### Low-load cycle correction
+
+In low load the request becomes a duty cycle through the radiator law (`duty = ((request + low_load_bias − room) / (on_flow − room))^n`). That mapping has an error of its own (boiler overshoot above the on-phase setpoint, minimum times, self-cycling), which the integral absorbs. A 2-hour window with more than 25 % of low-load time, the room stable (mean error within 0.3 °C, no drift) and not burner-limited moves part of its mean integral into `low_load_bias` (k = learning_rate · 0.5 · seconds / 30) and takes the same amount out of the integral, so the request does not jump. Windows that are mostly modulating teach the curve as before. The curve is therefore never bent by the duty mapping.
+
 ### Modulating or low load
 
 Heat is *available* unless the gateway is offline, the boiler is not connected or it reports a fault. While it is not, the integral, the learning and the warm-up measurement wait.

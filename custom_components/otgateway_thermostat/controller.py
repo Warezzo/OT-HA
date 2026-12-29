@@ -80,7 +80,10 @@ class LearningState(StrEnum):
     SETTLING = "settling"
     AFTER_TARGET_CHANGE = "after_target_change"
     OUTDOOR_CHANGING = "outdoor_changing"
+    LEARNING_LOW_LOAD = "learning_low_load"  # the last window, in low-load cycling, taught the cycle correction
 
+
+LOW_LOAD_BIAS_MAX = 15.0  # °C
 
 # thresholds used to summarise how much the curve has learned
 CONFIDENCE_HOURS = 24.0  # learned hours for full weight
@@ -170,7 +173,12 @@ class ControllerConfig:
     # fast air) is never stable for an hour, but over a window its mean error and
     # net change are small and the integral holds the curve error
     learning_window_min: float = 120.0
-    learning_max_low_load_share: float = 0.25  # low-load duty hides the curve error
+    # windows with more low-load time than this teach the cycle correction
+    # (low_load_bias) instead of the curve: in low load the integral measures
+    # how far the duty of the cycles is from the heat the room needs
+    learning_max_low_load_share: float = 0.25
+    learning_low_load_weight: float = 0.5  # how fast the correction follows (vs the curve)
+    learning_stats_half_life_h: float = 72.0
 
     # Writes towards the gateway (each accepted change is a flash write)
     setpoint_min_interval_s: float = 300.0
@@ -191,6 +199,12 @@ class LearnedParams:
     low_load_threshold: float = 0.0
     # burner-limited low load: °C above the request of each run
     low_load_run_overshoot: float = 0.0
+    # °C added to the request when it is turned into low-load cycles: learned
+    # from the integral over low-load windows, so the cycles deliver what the
+    # room needs without bending the curve (which stays the one for continuous
+    # modulation)
+    low_load_bias: float = 0.0
+    low_load_learned_seconds: float = 0.0
     # learning statistics
     learned_seconds: float = 0.0
     outdoor_min: Optional[float] = None
@@ -390,6 +404,9 @@ class _State:
     win_learned_s: float = 0.0  # seconds learned by the stable path
     win_burner_limited: bool = False
     win_learned: bool = False  # the last window was learned
+    win_low_learned: bool = False  # ... and it was a low-load one
+    # seconds spent in each learning state, decaying (half-life learning_stats_half_life_h)
+    learning_time: dict[str, float] = field(default_factory=dict)
 
     # setpoint writes
     sent_setpoint: Optional[float] = None
@@ -637,6 +654,7 @@ class HeatingController:
 
         # ---- self-tuning of the curve
         self._learn(inp, outdoor, error, now, dt)
+        self._account_learning(dt)
         curve = curve_flow(inp.target, outdoor, self.params, cfg.emitter_exponent)
         raw = curve + self._correction(p_term, st.integral, boost)
         # first-order filter against sensor quantisation; fast right after a target change
@@ -786,7 +804,9 @@ class HeatingController:
             if st.heating_on:
                 # already burning: this is the on phase, counted from when
                 # heating was switched on (not an immediate off phase)
-                times = self._phase_times(low_load_duty(r.requested, r.room, phase_flow, cfg.emitter_exponent))
+                times = self._phase_times(
+                    low_load_duty(r.requested + self.params.low_load_bias, r.room, phase_flow, cfg.emitter_exponent)
+                )
                 on_time = cfg.cycle_period_min * 60 if times is None else times[0]
                 self._start_on_phase(phase_flow, now)
                 st.phase_planned = on_time
@@ -806,7 +826,7 @@ class HeatingController:
         """The request is below what the boiler can hold: on and off phases."""
         st = self.state
         now = inp.now
-        duty = low_load_duty(r.requested, r.room, phase_flow, self.cfg.emitter_exponent)
+        duty = low_load_duty(r.requested + self.params.low_load_bias, r.room, phase_flow, self.cfg.emitter_exponent)
         if r.burner_limited:
             self._burner_limited_cycle(inp, now, phase_flow, r.error, r.error_pred)
         elif st.phase_on and st.heating_on and st.phase_flame_lost and duty < 0.98:
@@ -1179,7 +1199,7 @@ class HeatingController:
             self._window_add(inp, x, outdoor, error, now, dt)
         if st.blocked or abs(error) > cfg.learning_max_error or abs(st.trend) > cfg.learning_max_trend:
             st.stable_since = None
-            st.learning = LearningState.LEARNING_WINDOW if st.win_learned else LearningState.ROOM_NOT_STABLE
+            st.learning = self._window_state(LearningState.ROOM_NOT_STABLE)
             return
         if after_change:
             st.learning = LearningState.AFTER_TARGET_CHANGE
@@ -1187,11 +1207,43 @@ class HeatingController:
         if st.stable_since is None:
             st.stable_since = now
         if now - st.stable_since < cfg.learning_settle_min * 60:
-            st.learning = LearningState.LEARNING_WINDOW if st.win_learned else LearningState.SETTLING
+            st.learning = self._window_state(LearningState.SETTLING)
+            return
+        if st.low_load:
+            # in low load the integral is the error of the cycles: learned per window
+            st.learning = LearningState.LEARNING_LOW_LOAD if st.win_low_learned else LearningState.SETTLING
             return
         st.learning = LearningState.LEARNING
         st.win_learned_s += dt
         self._learn_step(st.integral, x, outdoor, dt)
+
+    def _account_learning(self, dt: float) -> None:
+        """Time per learning state, decaying: shows what keeps the curve from learning."""
+        if dt <= 0:
+            return
+        times = self.state.learning_time
+        decay = 0.5 ** (dt / (self.cfg.learning_stats_half_life_h * 3600.0))
+        for key in list(times):
+            times[key] *= decay
+            if times[key] < 1.0:
+                del times[key]
+        key = self.state.learning.value
+        times[key] = times.get(key, 0.0) + dt
+
+    def learning_shares(self) -> dict[str, int]:
+        """Share (%) of recent heating time in each learning state, largest first."""
+        times = self.state.learning_time
+        total = sum(times.values())
+        if total <= 0:
+            return {}
+        shares = {k: round(100.0 * v / total) for k, v in times.items()}
+        return dict(sorted(((k, v) for k, v in shares.items() if v > 0), key=lambda kv: -kv[1]))
+
+    def _window_state(self, otherwise: LearningState) -> LearningState:
+        st = self.state
+        if not st.win_learned:
+            return otherwise
+        return LearningState.LEARNING_LOW_LOAD if st.win_low_learned else LearningState.LEARNING_WINDOW
 
     def _learn_step(self, integral: float, x: float, outdoor: float, seconds: float) -> None:
         """Normalised LMS on the model needed_excess = gain * x + offset."""
@@ -1236,15 +1288,37 @@ class HeatingController:
         st.win_start = None
         rest = n - st.win_learned_s  # not already learned step by step
         net = (inp.target - error) - st.win_room
+        low_load_window = st.win_low_s > cfg.learning_max_low_load_share * n
         st.win_learned = not (
             rest < n / 4
             or st.win_burner_limited
-            or st.win_low_s > cfg.learning_max_low_load_share * n
             or abs(st.win_err / n) > cfg.learning_max_error
             or abs(net) > cfg.learning_max_trend * n / 3600.0
         )
-        if st.win_learned:
+        st.win_low_learned = False
+        if not st.win_learned:
+            return
+        if low_load_window:
+            self._learn_low_load(st.win_i / n, rest)
+        else:
             self._learn_step(st.win_i / n, st.win_x / n, st.win_outdoor / n, rest)
+
+    def _learn_low_load(self, integral: float, seconds: float) -> None:
+        """Move the mean integral of a low-load window into the cycle correction.
+
+        The request stays continuous: what leaves the integral is added back,
+        before the duty is computed, by the correction.
+        """
+        cfg = self.cfg
+        st = self.state
+        p = self.params
+        k = min(1.0, cfg.learning_rate * cfg.learning_low_load_weight * seconds / 30.0)
+        old = p.low_load_bias
+        p.low_load_bias = max(-LOW_LOAD_BIAS_MAX, min(LOW_LOAD_BIAS_MAX, old + k * integral))
+        st.integral -= p.low_load_bias - old
+        p.low_load_learned_seconds += seconds
+        p.last_learned = time.time()
+        st.win_low_learned = True
 
     # ------------------------------------------------------------ reporting
     def confidence(self) -> float:

@@ -1,6 +1,14 @@
 # Changelog
 
-## Unreleased
+## 0.7.1 – Learning in mild weather
+
+### Added
+- **Learning during low-load cycles.** In a mild climate (for example the Rome coast, where 0 °C is rare) the heating works almost always with on/off cycles below the boiler minimum. Those windows were excluded from learning, so the curve never learned and the room correction (integral) could sit at its limit for weeks. Now a stable 2-hour window spent mostly in low load teaches a **cycle correction** (`low_load_bias`, °C added to the request before it becomes a duty cycle). The integral moves into it, so the request stays continuous and the integral regains its margin. The curve is not bent by low load: it keeps the shape for continuous modulation and is learned, as before, when the boiler modulates (colder days).
+- **Why it is (not) learning.** The learning report, the *Learning status* page and the *Curve learning* sensor attributes show the recent share of heating time in each learning state (decaying, half-life 3 days), the cycle correction and how long it has learned. A warning appears when the room correction is close to its limit.
+- New learning state `learning_low_load`.
+
+### Notes
+- In the closed-loop simulation (radiators, 2.5–20 kW combi, 40 °C minimum, 50 °C maximum, outdoor 11 ± 4 °C) the integral that stayed at −11 °C now stays within ±1 °C, with the same comfort, burner starts and gas. All existing closed-loop tests pass unchanged.
 
 ### Changed
 - **The setup is written for people who are not heating engineers.** The two pages use plain names (for example "Water temperature on the coldest days" instead of "Flow temperature at design conditions"), say which values to keep when in doubt, and point to the exact field of the OTGateway web page for the prefix. Every field has a **❓** that opens a longer explanation with typical values. The same fields in the options (Boiler and control) have the same texts. No value or behaviour changes.
