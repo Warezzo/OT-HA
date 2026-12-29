@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.5 – The gateway room temperature is left to the OTGateway automation
+
+### Changed
+- **The thermostat no longer writes the "Indoor temp" sensor of OTGateway**, as 0.7.4 did. OTGateway has its own automation for that ("Report temp to OpenTherm Gateway"), and one writer is enough. **Keep that automation enabled**: without it the sensor goes back to 0 °C at every power cut, and the gateway frost protection may light the burner for a few seconds every 10 minutes while heating is off.
+
+### Added
+- **A warning in Settings → Repairs when nobody updates that sensor**: after 2 minutes at 0 °C, before the first burner start, or after a day at the same value.
+
+### Notes
+- The other changes of 0.7.4 stay: the gateway frost protection may heat a freezing house, and a warning appears when the gateway keeps switching heating on by itself.
+- Saved options and learned data do not change.
+
 ## 0.7.4 – No more short burner starts with heating off
 
 ### Fixed

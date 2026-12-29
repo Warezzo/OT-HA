@@ -7,7 +7,6 @@ Topics used, with ``<prefix>`` being the "Prefix" set in the gateway MQTT page:
 * ``<prefix>/settings``         JSON with the gateway settings
 * ``<prefix>/settings/set``     partial JSON to change settings
 * ``<prefix>/sensors/<name>``   JSON ``{"value": ..., "connected": ...}``
-* ``<prefix>/sensors/<name>/set``  ``{"value": ...}``, for the "manual" sensors only
 """
 
 from __future__ import annotations
@@ -29,6 +28,7 @@ from .const import (
     FEEDBACK_RESEND_S,
     GATEWAY_INDOOR_FROZEN_S,
     GATEWAY_INDOOR_SENSOR,
+    GATEWAY_INDOOR_ZERO_S,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -71,13 +71,9 @@ class OTGatewayHub:
         # heating switched on by the gateway itself while our command was off
         self.self_starts: deque[float] = deque()
 
-        # nobody else gives the gateway an indoor value: we keep it up to date
-        self.feeds_indoor = False
-        # last values sent, after the one found: the gateway may still report an earlier one
-        self._indoor_sent: deque[float] = deque(maxlen=5)
-        self._indoor_sent_at: float = -1e9
-        self._indoor_reported: Optional[float] = None
-        self._indoor_changed_at: float = 0.0
+        # indoor value of the gateway and since when it reads the same
+        self._indoor: Optional[float] = None
+        self._indoor_since: float = 0.0
 
     # ------------------------------------------------------------- lifecycle
     async def async_start(self) -> None:
@@ -163,6 +159,10 @@ class OTGatewayHub:
         # only the modulation is used: the other sensors do not wake the entities
         changed = name == self.modulation_sensor and data != self.sensors.get(name)
         self.sensors[name] = data
+        if name == GATEWAY_INDOOR_SENSOR:
+            value = None if data.get("connected") is False else _float(data.get("value"))
+            if value != self._indoor:
+                self._indoor, self._indoor_since = value, time.monotonic()
         if changed:
             self._notify("sensor")
 
@@ -233,6 +233,21 @@ class OTGatewayHub:
         if not data:
             return None
         return _float(data.get("value"))
+
+    @property
+    def indoor_not_fed(self) -> bool:
+        """The gateway has an indoor sensor, and nobody keeps its value up to date.
+
+        A manual sensor reads 0 °C until somebody sends a value, also after every
+        power cut.  The gateway takes that for frost and, with heating off,
+        switches heating on every 10 minutes.  A forgotten number is the same
+        trap, one power cut later, and hides a real frost until then.  Feeding it
+        is the job of the OTGateway automation: here it is only reported.
+        """
+        if self._indoor is None or self.online is False:
+            return False
+        limit = GATEWAY_INDOOR_ZERO_S if self._indoor == 0 else GATEWAY_INDOOR_FROZEN_S
+        return time.monotonic() - self._indoor_since >= limit
 
     @property
     def frost_limit(self) -> float:
@@ -317,53 +332,3 @@ class OTGatewayHub:
         self._sent_at = now
         await self.async_publish_settings(payload)
         return True
-
-    async def async_feed_indoor(self, room: Optional[float], last_room: Optional[float]) -> None:
-        """Give the gateway the room temperature when it has none of its own.
-
-        A manual "Indoor temp" sensor of the gateway reads 0 °C until somebody
-        sends a value, also after every power cut.  The gateway takes that for
-        frost: with heating off it switches heating on after 10 minutes, we
-        switch it off again, and the burner lights for a few seconds every
-        10 minutes.  A fixed value is wrong too: the gateway would not see a
-        real frost.  So a value that is 0, or has not moved for hours, is taken
-        over and follows the room; one kept up to date by an automation is left
-        alone.  Not a setting: nothing is written to the flash, and the gateway
-        ignores it for the other types of sensor.
-
-        ``last_room`` is the last known reading: without a current one it is
-        still better than 0 °C.
-        """
-        data = self.sensors.get(GATEWAY_INDOOR_SENSOR)
-        if not data or data.get("connected") is False:
-            return
-        reported = _float(data.get("value"))
-        if reported is None:
-            return
-        now = time.monotonic()
-        if reported != self._indoor_reported:
-            self._indoor_reported, self._indoor_changed_at = reported, now
-        if reported == 0:
-            self.feeds_indoor = True
-            room = room if room is not None else last_room
-        elif not self.feeds_indoor:
-            if now - self._indoor_changed_at < GATEWAY_INDOOR_FROZEN_S:
-                return
-            self.feeds_indoor = True
-            self._indoor_sent.clear()
-        elif self._indoor_sent and all(abs(reported - sent) > 0.02 for sent in self._indoor_sent):
-            self.feeds_indoor = False  # somebody else sets it now
-        if not self.feeds_indoor or room is None:
-            return
-        value = round(room, 1)
-        if abs(reported - value) < 0.05 or (
-            self._indoor_sent and value == self._indoor_sent[-1] and now - self._indoor_sent_at < FEEDBACK_RESEND_S
-        ):
-            return
-        if not self._indoor_sent:
-            self._indoor_sent.append(reported)
-        self._indoor_sent.append(value)
-        self._indoor_sent_at = now
-        await mqtt.async_publish(
-            self.hass, f"{self.prefix}/sensors/{GATEWAY_INDOOR_SENSOR}/set", json.dumps({"value": value}), qos=1, retain=False
-        )

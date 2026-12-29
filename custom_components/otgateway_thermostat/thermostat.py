@@ -240,7 +240,6 @@ class SmartThermostat:
 
         # measurements / outputs
         self.room_temp: Optional[float] = None
-        self._last_room: Optional[float] = None  # last reading, however old
         self._frost = False  # the room is at the frost limit of the gateway
         self._room_seen: Optional[datetime] = None  # when the room sensor last gave a reading
         self.outdoor_temp: Optional[float] = None
@@ -312,7 +311,6 @@ class SmartThermostat:
             self.cooling_model = CoolingModel.from_dict(stored.get("cooling"))
             self._boiler_min_seen = _finite(stored.get("boiler_min_flow"))
             self._restore_room(stored.get("room"))
-            self.hub.feeds_indoor = stored.get("feeds_indoor") is True
             if isinstance(stored.get("empty_since"), str) and self._persons:
                 empty_since = dt_util.parse_datetime(stored["empty_since"])
                 if empty_since is not None and empty_since.tzinfo is not None:
@@ -432,7 +430,7 @@ class SmartThermostat:
     def _read_sensors(self) -> None:
         room = self._state_float(self.hass, self.indoor_entity, ROOM_SENSOR_STALE_S)
         if room is not None:
-            self.room_temp = self._last_room = room
+            self.room_temp = room
             state = self.hass.states.get(self.indoor_entity)
             self._room_seen = getattr(state, "last_reported", None) or state.last_updated
         elif (
@@ -460,7 +458,6 @@ class SmartThermostat:
         temp, seen = _finite(stored.get("temp")), dt_util.parse_datetime(stored["seen"])
         if temp is None or seen is None or seen.tzinfo is None:
             return
-        self._last_room = temp
         now = dt_util.utcnow()
         if (now - seen).total_seconds() <= ROOM_SENSOR_STALE_S:
             self.room_temp, self._room_seen = temp, min(seen, now)
@@ -803,16 +800,16 @@ class SmartThermostat:
         limit = self.hub.frost_limit
         self._frost = self.room_temp is not None and self.room_temp < limit + (1.0 if self._frost else 0.05)
         await self.hub.async_apply(self.output.heating_enabled, self.output.flow_setpoint, self._frost)
-        await self.hub.async_feed_indoor(self.room_temp, self._last_room)
         self._check_gateway_starts(now_mono)
         await self._async_save()
 
     @callback
     def _check_gateway_starts(self, now: float) -> None:
-        """Warn when the gateway keeps switching heating on by itself against our command."""
+        """Warn when the gateway switches heating on by itself against our command, or is about to."""
         starts = self.hub.self_starts
         while starts and now - starts[0] > 3600:
             starts.popleft()
+        self._set_issue("gateway_indoor_not_fed", self.hub.indoor_not_fed)
         shown = "gateway_starts_heating" in self._issues
         self._set_issue("gateway_starts_heating", bool(starts) if shown else len(starts) >= GATEWAY_STARTS_WARN)
 
@@ -833,7 +830,6 @@ class SmartThermostat:
             "cooling": self.cooling_model.as_dict(),
             "boiler_min_flow": self._boiler_min_seen,
             "empty_since": empty_since.isoformat() if empty_since else None,
-            "feeds_indoor": self.hub.feeds_indoor,
         }
 
     async def async_flush(self) -> None:
@@ -939,7 +935,7 @@ class SmartThermostat:
             "gateway_sensors": self.hub.sensors,
             "gateway_online": self.hub.online,
             "gateway_self_starts": len(self.hub.self_starts),
-            "feeds_indoor": self.hub.feeds_indoor,
+            "gateway_indoor_not_fed": self.hub.indoor_not_fed,
         }
 
 

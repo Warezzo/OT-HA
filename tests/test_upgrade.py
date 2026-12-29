@@ -31,7 +31,8 @@ FILES = sorted((pathlib.Path(__file__).parent / "saved_data").glob("*.json"))
 SAVED = {f"{path.stem}-{case}": saved for path in FILES for case, saved in json.loads(path.read_text()).items()}
 
 # stored values that no longer exist, by path: only what never had an effect
-RETIRED = {"params.samples"}
+# (feeds_indoor: 0.7.4 only, not a setting nor something learned)
+RETIRED = {"params.samples", "feeds_indoor"}
 # a reading, not a setting: it is renewed at every step
 VOLATILE = {"room"}
 

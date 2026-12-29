@@ -168,6 +168,10 @@
       "title": "Minimum flow above the maximum",
       "description": "The minimum flow temperature ({min} °C, from the boiler, the gateway or the options) is higher than the maximum set in the options ({max} °C). The thermostat asks for at most {max} °C. If the minimum is set in the gateway, the gateway limit still applies: check both values."
     },
+    "gateway_indoor_not_fed": {
+      "title": "The gateway does not get the room temperature",
+      "description": "The \"Indoor temp\" sensor of OTGateway reads 0 °C, or has not moved for a day: nobody is updating it. At 0 °C the frost protection of the gateway switches heating on every 10 minutes, and the burner may light for a few seconds each time. A fixed value goes back to 0 °C at the next power cut, and hides a real frost. Check that the OTGateway automation \"Report temp to OpenTherm Gateway\" is enabled and reads your room sensor. If you do not need that sensor, disable it on the sensors page of the gateway."
+    },
     "gateway_starts_heating": {
       "title": "The gateway switches heating on by itself",
       "description": "In the last hour OTGateway switched heating on several times while the thermostat keeps it off, so the burner may light for a few seconds each time. The usual reason is its frost protection reading a wrong temperature, often 0 °C after a power cut. On the OTGateway web page, open the sensors page and check the sensor with the purpose \"Indoor temperature\": give it a real value, or disable it. If an automation switches the gateway heating on, move it to the thermostat."

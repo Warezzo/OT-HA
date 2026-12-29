@@ -8,7 +8,9 @@ at or below its frost limit for 10 minutes.
 
 2026-12-28: after a power cut the gateway read 0 °C indoors, switched heating on
 every 10 minutes and the thermostat switched it off again within 30 s: a burner
-start of 6-18 s every 10 minutes, all night.
+start of 6-18 s every 10 minutes, all night.  Feeding that sensor is the job of the
+OTGateway automation, simulated here too: the thermostat must never write it, and
+must say so when nobody does, before the burner lights.
 """
 
 from __future__ import annotations
@@ -49,11 +51,13 @@ class Gateway:
         self.online = True
         self.starts: list[float] = []  # heating switched from off to on
         self.self_starts = 0  # of these, by the frost protection
-        self.fed: list[float] = []
+        self.automation = True  # "Report temp to OpenTherm Gateway", every 30 s
+        self.writes: list[str] = []  # topics written by the thermostat
         self._frost_since: Optional[float] = None
         mqtt_mock.async_publish.side_effect = self._receive
 
     async def _receive(self, topic: str, payload: Any, *_args: Any, **_kwargs: Any) -> None:
+        self.writes.append(topic)
         if not self.online:
             return
         if topic == f"{PREFIX}/settings/set":
@@ -62,9 +66,6 @@ class Gateway:
                 self.settings[group] |= values
             if self.settings["heating"]["enabled"] and not was:
                 self.starts.append(time.monotonic())
-        elif topic == f"{PREFIX}/sensors/{self.name}/set" and self.indoor is not None:
-            self.indoor = round(json.loads(payload)["value"], 2)
-            self.fed.append(self.indoor)
 
     def _frost_protection(self) -> None:
         if self.settings["heating"]["enabled"] or self.indoor is None or self.indoor > FROST_LIMIT:
@@ -80,6 +81,9 @@ class Gateway:
     async def report(self) -> None:
         if not self.online:
             return
+        room = self.hass.states.get("sensor.room").state
+        if self.automation and self.indoor is not None and room != "unavailable":
+            self.indoor = float(room)
         self._frost_protection()
         state = json.loads(json.dumps(STATE))
         state["slave"]["flame"] = state["slave"]["heating"]["active"] = self.settings["heating"]["enabled"]
@@ -133,8 +137,12 @@ async def _run(
         await hass.async_block_till_done()
 
 
-def _issue(hass: HomeAssistant, entry: MockConfigEntry) -> Any:
-    return ir.async_get(hass).async_get_issue(DOMAIN, f"gateway_starts_heating_{entry.entry_id}")
+def _issue(hass: HomeAssistant, entry: MockConfigEntry, key: str = "gateway_starts_heating") -> Any:
+    return ir.async_get(hass).async_get_issue(DOMAIN, f"{key}_{entry.entry_id}")
+
+
+def _only_settings_written(gateway: Gateway) -> bool:
+    return set(gateway.writes) <= {f"{PREFIX}/settings/set"}
 
 
 @pytest.mark.parametrize("off", [False, True], ids=["target_reached", "thermostat_off"])
@@ -150,7 +158,8 @@ async def test_no_burner_start_after_a_power_cut(hass: HomeAssistant, mqtt_mock,
     await gateway.power(True)
     await _run(hass, freezer, entry, gateway, 180)
     assert gateway.starts == []
-    assert _issue(hass, entry) is None
+    assert _issue(hass, entry) is None and _issue(hass, entry, "gateway_indoor_not_fed") is None
+    assert _only_settings_written(gateway)
 
 
 async def test_no_burner_start_in_a_day_with_the_room_above_target(hass: HomeAssistant, mqtt_mock, freezer) -> None:
@@ -172,75 +181,40 @@ async def test_no_burner_start_in_a_day_with_the_room_above_target(hass: HomeAss
     assert gateway.starts == []
 
 
-async def test_no_burner_start_when_the_room_sensor_dies(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    """With the thermostat off and no room reading left, the last one is better than 0 °C."""
-    gateway = Gateway(hass, mqtt_mock, 0.0)
+@pytest.mark.parametrize("off", [False, True], ids=["target_reached", "thermostat_off"])
+async def test_warning_before_the_first_start_when_nobody_feeds_the_gateway(
+    hass: HomeAssistant, mqtt_mock, freezer, off
+) -> None:
+    """28 December: the automation is off and the power goes away."""
+    gateway = Gateway(hass, mqtt_mock, 20.9)
+    gateway.automation = False
     entry = await _start(hass, gateway)
-    await entry.runtime_data.async_set_hvac_mode("off")
-    hass.states.async_set("sensor.room", "unavailable")
-    await _run(hass, freezer, entry, gateway, 120)
-    assert entry.runtime_data.room_temp is None
+    if off:
+        await entry.runtime_data.async_set_hvac_mode("off")
+    await _run(hass, freezer, entry, gateway, 60)
+    assert _issue(hass, entry, "gateway_indoor_not_fed") is None
     await gateway.power(False)
     await gateway.power(True)
-    await _run(hass, freezer, entry, gateway, 60)
-    assert gateway.starts == []
-
-
-async def test_the_gateway_gets_the_room_temperature(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    gateway = Gateway(hass, mqtt_mock, 0.0)
-    entry = await _start(hass, gateway)
     await _run(hass, freezer, entry, gateway, 5)
-    assert gateway.indoor == 19.5
-    sent = len(gateway.fed)
-    await _run(hass, freezer, entry, gateway, 30)
-    assert len(gateway.fed) == sent  # only when it changes
+    assert gateway.starts == [] and _issue(hass, entry, "gateway_indoor_not_fed") is not None
 
-    # it goes on after a reload, with a value on the gateway that is no longer 0
-    hass.states.async_set("sensor.room", "18.8", CELSIUS)
-    assert await hass.config_entries.async_reload(entry.entry_id)
-    await hass.async_block_till_done()
-    await _run(hass, freezer, entry, gateway, 5)
-    assert gateway.indoor == 18.8
-
-    # real frost indoors is passed on too: the gateway protection keeps working
-    await entry.runtime_data.async_set_hvac_mode("off")
-    hass.states.async_set("sensor.room", "4.0", CELSIUS)
-    await _run(hass, freezer, entry, gateway, 2)
-    assert gateway.indoor == 4.0
+    # the user switches the automation on: warning gone, no start at all
+    gateway.automation = True
+    await _run(hass, freezer, entry, gateway, 120)
+    assert gateway.starts == [] and _issue(hass, entry, "gateway_indoor_not_fed") is None
+    assert _only_settings_written(gateway)
 
 
-async def test_an_indoor_value_kept_up_to_date_by_others_is_left_alone(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    gateway = Gateway(hass, mqtt_mock, 21.3)
+async def test_warning_for_a_forgotten_indoor_value(hass: HomeAssistant, mqtt_mock, freezer) -> None:
+    """A number that stays the same for a day: at the next power cut it becomes 0."""
+    gateway = Gateway(hass, mqtt_mock, 20.9)
+    gateway.automation = False
     entry = await _start(hass, gateway)
-    for value in (21.3, 21.2, 21.1, 21.3):  # an automation of the user, with another sensor
-        gateway.indoor = value
-        await _run(hass, freezer, entry, gateway, 150)
-        assert gateway.fed == [] and gateway.indoor == value
-
-    # and when an automation takes over from us
-    gateway.indoor = 0.0
-    await _run(hass, freezer, entry, gateway, 5)
-    assert gateway.indoor == 19.5
-    sent = len(gateway.fed)
-    for value in (22.0, 22.1):
-        gateway.indoor = value
-        await _run(hass, freezer, entry, gateway, 150)
-        assert gateway.indoor == value and len(gateway.fed) == sent
-
-
-async def test_a_forgotten_indoor_value_is_replaced_by_the_real_one(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    """A number typed once would hide a real frost from the gateway: it follows the room sensor instead."""
-    gateway = Gateway(hass, mqtt_mock, 20.0)
-    entry = await _start(hass, gateway)
-    await _run(hass, freezer, entry, gateway, 170)
-    assert gateway.indoor == 20.0
-    await _run(hass, freezer, entry, gateway, 15)
-    assert gateway.indoor == 19.5
-    for room in ("19.2", "18.7", "18.7", "19.9"):
-        hass.states.async_set("sensor.room", room, CELSIUS)
-        await _run(hass, freezer, entry, gateway, 200)
-        assert gateway.indoor == float(room)
-    assert gateway.starts == []
+    await _run(hass, freezer, entry, gateway, 23 * 60)
+    assert _issue(hass, entry, "gateway_indoor_not_fed") is None
+    await _run(hass, freezer, entry, gateway, 65)
+    assert _issue(hass, entry, "gateway_indoor_not_fed") is not None
+    assert gateway.indoor == 20.9 and gateway.starts == []
 
 
 async def test_real_frost_is_heated_without_short_starts(hass: HomeAssistant, mqtt_mock, freezer) -> None:
@@ -266,8 +240,9 @@ async def test_real_frost_is_heated_without_short_starts(hass: HomeAssistant, mq
 
 
 async def test_warning_when_the_gateway_starts_heating_by_itself(hass: HomeAssistant, mqtt_mock, freezer) -> None:
-    """A frozen reading we cannot correct (a sensor with another name): the user is told, once."""
+    """A reading of 0 °C on a sensor with another name: the user is told after a few starts."""
     gateway = Gateway(hass, mqtt_mock, 0.0, name="living_room")
+    gateway.automation = False
     entry = await _start(hass, gateway)
     await _run(hass, freezer, entry, gateway, 15)
     assert gateway.self_starts == 1 and _issue(hass, entry) is None  # once can be anything

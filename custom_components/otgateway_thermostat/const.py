@@ -133,8 +133,11 @@ FALLBACK_MIN_FLOW: Final = 40.0
 FEEDBACK_RESEND_S: Final = 120
 # default name of the room sensor of the gateway, as it appears in its MQTT topics
 GATEWAY_INDOOR_SENSOR: Final = "indoor_temp"
-# an indoor value on the gateway that has not moved for this long is a forgotten one, not a live sensor
-GATEWAY_INDOOR_FROZEN_S: Final = 3 * 3600
+# it reads 0 °C for this long: nobody feeds it (the OTGateway automation runs every 30 s,
+# the frost protection of the gateway waits 10 minutes)
+GATEWAY_INDOOR_ZERO_S: Final = 120
+# it has not moved for this long: a forgotten number, not a live sensor
+GATEWAY_INDOOR_FROZEN_S: Final = 24 * 3600
 # frost limit of the gateway (its default) when it does not report one
 FALLBACK_FROST_LIMIT: Final = 5.0
 # heating switched on by the gateway itself, against our command: warn after this many in an hour
