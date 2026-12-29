@@ -142,6 +142,7 @@ L'integrazione disattiva curva, PID e turbo di OTGateway e da quel momento gesti
 - Le automazioni che accendono o spengono la scheda o ne cambiano il target vanno spostate sull'entità climate.
 - Quelle di presenza che impostano temperature vanno sostituite con le opzioni di presenza e arrivo.
 - Le automazioni che leggono i sensori della scheda o le inviano le temperature non creano conflitti.
+- Se il sensore manuale "Indoor temp" della scheda segna 0 °C (mai impostato, o dopo uno stacco di corrente), l'integrazione gli invia la temperatura della stanza. Altrimenti l'antigelo della scheda accenderebbe il riscaldamento ogni 10 minuti.
 
 ## Note sulle caldaie
 

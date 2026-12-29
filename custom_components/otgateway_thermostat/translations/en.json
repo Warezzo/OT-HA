@@ -167,6 +167,10 @@
     "flow_limits": {
       "title": "Minimum flow above the maximum",
       "description": "The minimum flow temperature ({min} °C, from the boiler, the gateway or the options) is higher than the maximum set in the options ({max} °C). The thermostat asks for at most {max} °C. If the minimum is set in the gateway, the gateway limit still applies: check both values."
+    },
+    "gateway_starts_heating": {
+      "title": "The gateway switches heating on by itself",
+      "description": "In the last hour OTGateway switched heating on several times while the thermostat keeps it off, so the burner may light for a few seconds each time. The usual reason is its frost protection reading a wrong temperature, often 0 °C after a power cut. On the OTGateway web page, open the sensors page and check the sensor with the purpose \"Indoor temperature\": give it a real value, or disable it. If an automation switches the gateway heating on, move it to the thermostat."
     }
   },
   "selector": {

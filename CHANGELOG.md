@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.7.4 – No more short burner starts with heating off
+
+### Fixed
+- **The burner could light for a few seconds every 10 minutes with no heating or hot water asked for, typically after a power cut.** A manual "Indoor temp" sensor on OTGateway reads 0 °C until somebody sends a value, and it forgets the value at every power cut. With heating off, the gateway frost protection took 0 °C for a freezing house and switched heating on after 10 minutes; the thermostat switched it off within 30 seconds, and so on, all night. The thermostat now sends the room temperature to that sensor when it reads 0 °C, and keeps it up to date. A value set by you or by an automation is left alone, and nothing is written to the gateway settings or its flash.
+
+### Added
+- **A warning in Settings → Repairs** when the gateway keeps switching heating on by itself while the thermostat keeps it off (for example, a sensor with another name that reads 0 °C).
+- **A permanent check before every release** (`tests/test_idle_burner.py`): the thermostat runs for hours against a simulated gateway with the real frost protection, power cuts, a drifting room and a room sensor that drops out. A single burner start with no heating asked for blocks the release.
+
+### Notes
+- Saved options and learned data do not change.
+
 ## 0.7.3 – No more deprecation warnings
 
 ### Fixed
