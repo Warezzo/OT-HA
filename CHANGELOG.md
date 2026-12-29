@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.7.6 – No more hot start after a Home Assistant restart
+
+### Fixed
+- **For some minutes after a restart of Home Assistant the setpoint could go up to the maximum flow, also in mild weather.** The thermostat sent its first command before the outdoor sensor was back, and assumed an outdoor temperature 10 °C above the design one (8 °C with -2 °C). The minimum time between two setpoints then kept that value for 5 minutes. Now the last outdoor reading is saved and used after a restart until the sensor is back, if it is at most 3 hours old, as already done for the room. Nothing is learned from it.
+
+### Notes
+- Version 0.7.5 did not save the outdoor reading: the fix works from the second restart, not from the one that installs the update.
+- Saved options and learned data do not change.
+
 ## 0.7.5 – The gateway room temperature is left to the OTGateway automation
 
 ### Changed

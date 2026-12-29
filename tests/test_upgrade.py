@@ -33,8 +33,8 @@ SAVED = {f"{path.stem}-{case}": saved for path in FILES for case, saved in json.
 # stored values that no longer exist, by path: only what never had an effect
 # (feeds_indoor: 0.7.4 only, not a setting nor something learned)
 RETIRED = {"params.samples", "feeds_indoor"}
-# a reading, not a setting: it is renewed at every step
-VOLATILE = {"room"}
+# readings, not settings: they are renewed at every step
+VOLATILE = {"room", "outdoor"}
 
 
 def _changes(old: Any, new: Any, path: str = "") -> list[str]:

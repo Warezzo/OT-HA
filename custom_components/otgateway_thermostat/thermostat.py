@@ -243,6 +243,7 @@ class SmartThermostat:
         self._frost = False  # the room is at the frost limit of the gateway
         self._room_seen: Optional[datetime] = None  # when the room sensor last gave a reading
         self.outdoor_temp: Optional[float] = None
+        self._outdoor_last: Optional[tuple[float, datetime]] = None  # last outdoor reading and its time
         self.output: Optional[ControlOutput] = None
         # set before a reload that is not a stop: the new instance takes over at once
         self.reloading = False
@@ -311,6 +312,7 @@ class SmartThermostat:
             self.cooling_model = CoolingModel.from_dict(stored.get("cooling"))
             self._boiler_min_seen = _finite(stored.get("boiler_min_flow"))
             self._restore_room(stored.get("room"))
+            self._restore_outdoor(stored.get("outdoor"))
             if isinstance(stored.get("empty_since"), str) and self._persons:
                 empty_since = dt_util.parse_datetime(stored["empty_since"])
                 if empty_since is not None and empty_since.tzinfo is not None:
@@ -445,6 +447,20 @@ class SmartThermostat:
         # None when unavailable or silent: the controller keeps the curve on the
         # last known value but stops learning (state no_outdoor)
         self.outdoor_temp = self._state_float(self.hass, self.outdoor_entity, OUTDOOR_SENSOR_STALE_S)
+        if self.outdoor_temp is not None:
+            state = self.hass.states.get(self.outdoor_entity)
+            self._outdoor_last = (self.outdoor_temp, getattr(state, "last_reported", None) or state.last_updated)
+
+    @staticmethod
+    def _stored_reading(stored: Any, max_age_s: float) -> Optional[tuple[float, datetime]]:
+        """A sensor reading saved before a restart, with its time, unless it is too old."""
+        if not isinstance(stored, dict) or not isinstance(stored.get("seen"), str):
+            return None
+        temp, seen = _finite(stored.get("temp")), dt_util.parse_datetime(stored["seen"])
+        if temp is None or seen is None or seen.tzinfo is None:
+            return None
+        now = dt_util.utcnow()
+        return (temp, min(seen, now)) if (now - seen).total_seconds() <= max_age_s else None
 
     def _restore_room(self, stored: Any) -> None:
         """Last room reading before a restart, used while it is as fresh as a silent sensor may be.
@@ -453,14 +469,22 @@ class SmartThermostat:
         reading the controller would start on the curve alone and light the
         burner with the room well above an eco target.
         """
-        if not isinstance(stored, dict) or not isinstance(stored.get("seen"), str):
-            return
-        temp, seen = _finite(stored.get("temp")), dt_util.parse_datetime(stored["seen"])
-        if temp is None or seen is None or seen.tzinfo is None:
-            return
-        now = dt_util.utcnow()
-        if (now - seen).total_seconds() <= ROOM_SENSOR_STALE_S:
-            self.room_temp, self._room_seen = temp, min(seen, now)
+        reading = self._stored_reading(stored, ROOM_SENSOR_STALE_S)
+        if reading is not None:
+            self.room_temp, self._room_seen = reading
+
+    def _restore_outdoor(self, stored: Any) -> None:
+        """Last outdoor reading before a restart, for the curve until the sensor is back.
+
+        Without it the curve starts on a guess (design outdoor + 10 °C): in mild
+        weather the first command asked for much hotter water than needed, and
+        the minimum time between two setpoints kept it for 5 minutes.  Only the
+        controller gets it, as for a sensor that drops out: no learning on it.
+        """
+        reading = self._stored_reading(stored, OUTDOOR_SENSOR_STALE_S) if self.outdoor_entity else None
+        if reading is not None:
+            self._outdoor_last = reading
+            self.controller.state.last_outdoor = reading[0]
 
     def _schedule_state(self) -> ScheduleState:
         """State of the schedule; ``on`` is None when it has been missing for a while."""
@@ -842,10 +866,13 @@ class SmartThermostat:
             return
         self._last_save = time.monotonic()
         self._saved = data
-        # the last room reading goes along but does not cause a write by itself
+        # the last readings go along but do not cause a write by themselves
         seen = self._room_seen
         room = {"temp": self.room_temp, "seen": seen.isoformat()} if self.room_temp is not None and seen else None
-        await self._store.async_save({**data, "room": room})
+        outdoor = None
+        if self._outdoor_last is not None:
+            outdoor = {"temp": self._outdoor_last[0], "seen": self._outdoor_last[1].isoformat()}
+        await self._store.async_save({**data, "room": room, "outdoor": outdoor})
 
     # --------------------------------------------------------------- outputs
     @property

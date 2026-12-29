@@ -227,6 +227,43 @@ async def test_room_reading_is_stored_when_stopping(hass: HomeAssistant, mqtt_mo
     assert room["temp"] == 19.5 and dt_util.parse_datetime(room["seen"]) is not None
 
 
+@pytest.mark.parametrize(("age_min", "setpoint"), [(5, 41.0), (179, 41.0), (181, 50.0)])
+async def test_last_outdoor_reading_survives_a_restart(
+    hass: HomeAssistant, mqtt_mock, hass_storage, freezer, age_min, setpoint
+) -> None:
+    """The outdoor sensor comes back after the first command, which must not ask for hot water in mild weather."""
+    seen = (dt_util.utcnow() - timedelta(minutes=age_min)).isoformat()
+    stored = {"params": {"gain": 4.5}, "integral": 0.0, "outdoor": {"temp": 14.2, "seen": seen}}
+    entry = await _boot(hass, room="19.8", outdoor="unavailable", options={"max_flow_temp": 50.0}, stored=stored,
+                        hass_storage=hass_storage)
+    t = entry.runtime_data
+    assert _heating_cmds(mqtt_mock)[-1]["target"] == setpoint
+    # it is not a live reading: nothing is learned from it
+    assert t.outdoor_temp is None and t.controller.state.learning == "no_outdoor"
+    # and its time is not renewed: another restart does not make it younger
+    await t.async_flush()
+    kept = hass_storage[f"{DOMAIN}.{entry.entry_id}"]["data"]["outdoor"]
+    assert kept == ({"temp": 14.2, "seen": seen} if age_min < 180 else None)
+    # the sensor is back
+    hass.states.async_set("sensor.outdoor", "13", TEMP)
+    await t.async_step()
+    assert t.outdoor_temp == 13.0 and t.controller.state.last_outdoor == 13.0
+
+
+@pytest.mark.parametrize("bad", [None, 12, {}, {"temp": None, "seen": "x"}, {"temp": 5.0, "seen": "2026-12-29T10:00:00"}])
+async def test_damaged_outdoor_reading_is_ignored(hass: HomeAssistant, mqtt_mock, hass_storage, bad) -> None:
+    entry = await _boot(hass, outdoor="unavailable", stored={"outdoor": bad}, hass_storage=hass_storage)
+    assert entry.runtime_data.controller.state.last_outdoor is None and entry.runtime_data.output is not None
+
+
+async def test_stored_outdoor_reading_needs_an_outdoor_sensor(hass: HomeAssistant, mqtt_mock, hass_storage) -> None:
+    """Without a sensor nothing would ever replace it."""
+    data = {k: v for k, v in DATA.items() if k != "outdoor_sensor"}
+    stored = {"outdoor": {"temp": 14.2, "seen": dt_util.utcnow().isoformat()}}
+    entry = await _boot(hass, data=data, stored=stored, hass_storage=hass_storage)
+    assert entry.runtime_data.controller.state.last_outdoor is None
+
+
 async def test_start_waits_for_the_schedule_then_holds_eco(hass: HomeAssistant, mqtt_mock, freezer) -> None:
     """Without its schedule the thermostat used the manual temperature (21 °C here) with no warning."""
     mock_restore_cache(hass, [State(CLIMATE, "auto", {"manual_target": 21.0})])

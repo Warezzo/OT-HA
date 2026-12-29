@@ -29,7 +29,7 @@ hub.async_apply()  ->  PREFIX/settings/set {"heating": {"enabled": .., "target":
 
 A value that is not a finite number (`nan`, `inf`) counts as missing. If a step fails three times in a row, the gateway is left heating on the plain curve until a step works again.
 
-**Start.** The first command waits for the room sensor, and in auto mode for the schedule, for at most 5 minutes; then control starts without them. The last room reading is stored and used after a restart while it is at most 90 minutes old. Saving the options reloads the integration without any command in between. On an orderly stop the step in progress ends first, then the plain curve value is sent and no other step follows.
+**Start.** The first command waits for the room sensor, and in auto mode for the schedule, for at most 5 minutes; then control starts without them. The last room reading is stored and used after a restart while it is at most 90 minutes old. So is the last outdoor reading, for at most 3 hours: the curve uses it until the sensor is back (instead of assuming the design outdoor temperature + 10 °C), without learning from it. Saving the options reloads the integration without any command in between. On an orderly stop the step in progress ends first, then the plain curve value is sent and no other step follows.
 
 ## Planner
 
@@ -256,7 +256,7 @@ In the simulation, with a battery room sensor that reports in 0.2 °C steps, thi
 - the integral, and how much of it is the cycle correction;
 - the heat-up model;
 - the free-cooling model;
-- the last room reading and its time (saved along with the rest, it does not cause a write by itself);
+- the last room and outdoor readings and their times (saved along with the rest, they do not cause a write by themselves);
 - since when the house has been empty (presence), so a restart or reload does not start the away delay over.
 
 It is saved at most every 10 minutes, on shutdown and before every backup (`backup.py`, Home Assistant's pre-backup hook), included in backups, and deleted when the integration is removed. A stored empty-since time is used only if the house is still empty at the first presence reading after start.
